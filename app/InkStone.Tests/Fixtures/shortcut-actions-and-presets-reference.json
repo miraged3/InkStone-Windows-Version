@@ -3366,9 +3366,9 @@
       "kind": "command",
       "gestureVerb": null,
       "repeatable": false,
-      "title": "导出 PNG / JPEG…",
+      "title": "导出 PSD / 图片…",
       "subtitle": null,
-      "searchAliases": "export png jpeg daochu",
+      "searchAliases": "export psd png jpeg tiff webp bmp daochu",
       "macosDefault": {
         "type": "key",
         "key": "e",

@@ -1869,3 +1869,36 @@ fn shape_tool_layer_pixels_selection_preview_and_undo() {
     let outside_alpha = eng.gpu.readback_pixel_rgba8(locked_tile, 20, 20).unwrap();
     assert_eq!(outside_alpha[3], 0, "alpha_lock must prevent painting empty pixels");
 }
+
+#[test]
+fn export_psd_from_engine_roundtrips_layers_and_composite() {
+    use inkstone_engine::{ShapeKind, ShapeMode, ShapeParams};
+
+    let gpu = SoftwareGpu::new();
+    let mut eng = Engine::new_with_spec(gpu, 128, 128, 300, CanvasColorSpace::SRgb, true).unwrap();
+    let shape = ShapeParams {
+        kind: ShapeKind::Rectangle,
+        mode: ShapeMode::ShapeLayer,
+        x: 16.0,
+        y: 16.0,
+        width: 80.0,
+        height: 64.0,
+        fill_enabled: true,
+        fill_color: InkColor::new(0.2, 0.4, 0.9),
+        fill_alpha: 1.0,
+        ..Default::default()
+    };
+    assert!(eng.commit_shape(shape).unwrap());
+
+    let psd_path = std::env::temp_dir().join(format!("inkstone-psd-rt-{}.psd", uuid::Uuid::new_v4()));
+    eng.export_file(&psd_path, ExportImageFormat::Psd, 0.92).unwrap();
+
+    let imported = inkstone_io::import_psd_with_report(&psd_path).unwrap();
+    let _ = std::fs::remove_file(&psd_path);
+    assert!(imported.report.warnings.is_empty(), "warnings: {:?}", imported.report.warnings);
+    assert_eq!(imported.document.width, 128);
+    assert_eq!(imported.document.height, 128);
+    assert_eq!(imported.document.dpi, 300);
+    assert_eq!(imported.document.layers.len(), eng.doc.layers.len());
+    assert!(imported.document.layers.values().any(|l| l.info.name.starts_with("矩形")));
+}

@@ -1816,6 +1816,757 @@ fn map_blend_checked(key: &str) -> (BlendMode, bool) {
     }
 }
 
+// ============================================================================
+// Layered PSD v1 Exporter (atomic streaming file writer + in-memory bytes)
+// ============================================================================
+
+fn blend_to_psd_key(blend: BlendMode) -> &'static [u8; 4] {
+    match blend {
+        BlendMode::Normal => b"norm",
+        BlendMode::Multiply => b"mul ",
+        BlendMode::Screen => b"scrn",
+        BlendMode::Overlay => b"over",
+        BlendMode::SoftLight => b"sLit",
+        BlendMode::HardLight => b"hLit",
+        BlendMode::Darken => b"dark",
+        BlendMode::Lighten => b"lite",
+        BlendMode::Dodge => b"div ",
+        BlendMode::Burn => b"idiv",
+        BlendMode::Difference => b"diff",
+        BlendMode::Exclusion => b"smud",
+        BlendMode::Add => b"lddg",
+    }
+}
+
+/// Standard Apple/Adobe PackBits RLE encoder for a single scanline.
+fn packbits_encode_row(src: &[u8], out: &mut Vec<u8>) {
+    let n = src.len();
+    let mut i = 0usize;
+    while i < n {
+        // Check for a repeat run of length >= 2 (up to 128).
+        let mut run = 1usize;
+        while i + run < n && run < 128 && src[i + run] == src[i] {
+            run += 1;
+        }
+        if run >= 2 {
+            out.push((257 - run) as u8);
+            out.push(src[i]);
+            i += run;
+            continue;
+        }
+        // Accumulate a literal run up to 128 bytes, stopping before a repeat run of >= 3.
+        let lit_start = i;
+        i += 1;
+        while i < n && (i - lit_start) < 128 {
+            if i + 2 < n && src[i] == src[i + 1] && src[i] == src[i + 2] {
+                break;
+            }
+            i += 1;
+        }
+        let lit_len = i - lit_start;
+        out.push((lit_len - 1) as u8);
+        out.extend_from_slice(&src[lit_start..i]);
+    }
+}
+
+struct EncodedChannel {
+    id: i16,
+    data: Vec<u8>,
+}
+
+struct ExportLayerMask {
+    top: i32,
+    left: i32,
+    bottom: i32,
+    right: i32,
+    default_color: u8,
+    disabled: bool,
+}
+
+struct ExportLayerRecord {
+    top: i32,
+    left: i32,
+    bottom: i32,
+    right: i32,
+    blend_key: [u8; 4],
+    opacity: u8,
+    clipping: u8,
+    flags: u8,
+    name: String,
+    mask: Option<ExportLayerMask>,
+    section_divider: Option<(u32, Option<[u8; 4]>)>,
+    channels: Vec<EncodedChannel>,
+}
+
+fn encode_packbits_channel(planes_height: usize, mut read_row: impl FnMut(usize, &mut Vec<u8>)) -> EncodedChannel {
+    let mut out = Vec::new();
+    let table_len = planes_height * 2;
+    out.resize(table_len, 0u8);
+    let mut row_raw = Vec::new();
+    let mut row_packed = Vec::new();
+    for y in 0..planes_height {
+        row_raw.clear();
+        row_packed.clear();
+        read_row(y, &mut row_raw);
+        packbits_encode_row(&row_raw, &mut row_packed);
+        let len_u16 = u16::try_from(row_packed.len()).unwrap_or(u16::MAX);
+        out[y * 2..y * 2 + 2].copy_from_slice(&len_u16.to_be_bytes());
+        out.extend_from_slice(&row_packed);
+    }
+    let mut full = Vec::with_capacity(2 + out.len());
+    full.extend_from_slice(&1u16.to_be_bytes()); // PackBits RLE
+    full.extend_from_slice(&out);
+    EncodedChannel { id: 0, data: full }
+}
+
+fn compute_tile_bounds<T>(
+    tiles: &HashMap<TileKey, T>,
+    canvas_w: u32,
+    canvas_h: u32,
+) -> Option<(i32, i32, i32, i32)> {
+    let ts = i64::from(TILE_SIDE);
+    let cw = i64::from(canvas_w);
+    let ch = i64::from(canvas_h);
+    let mut min_x = i64::MAX;
+    let mut min_y = i64::MAX;
+    let mut max_x = i64::MIN;
+    let mut max_y = i64::MIN;
+    for key in tiles.keys() {
+        let tx0 = (i64::from(key.x) * ts).max(0);
+        let ty0 = (i64::from(key.y) * ts).max(0);
+        let tx1 = (i64::from(key.x + 1) * ts).min(cw);
+        let ty1 = (i64::from(key.y + 1) * ts).min(ch);
+        if tx1 > tx0 && ty1 > ty0 {
+            min_x = min_x.min(tx0);
+            min_y = min_y.min(ty0);
+            max_x = max_x.max(tx1);
+            max_y = max_y.max(ty1);
+        }
+    }
+    if min_x < max_x && min_y < max_y {
+        Some((min_y as i32, min_x as i32, max_y as i32, max_x as i32))
+    } else {
+        None
+    }
+}
+
+fn sample_tile_row_rgba(
+    tiles: &HashMap<TileKey, TilePayload>,
+    y: i32,
+    left: i32,
+    right: i32,
+    dst_r: &mut Vec<u8>,
+    dst_g: &mut Vec<u8>,
+    dst_b: &mut Vec<u8>,
+    dst_a: &mut Vec<u8>,
+) {
+    let width = (right - left) as usize;
+    dst_r.resize(width, 0);
+    dst_g.resize(width, 0);
+    dst_b.resize(width, 0);
+    dst_a.resize(width, 0);
+    dst_r.fill(0);
+    dst_g.fill(0);
+    dst_b.fill(0);
+    dst_a.fill(0);
+
+    let ty = (y as u32) / TILE_SIDE;
+    let ly = ((y as u32) % TILE_SIDE) as usize;
+    let tx_start = (left as u32) / TILE_SIDE;
+    let tx_end = ((right - 1) as u32) / TILE_SIDE;
+
+    for tx in tx_start..=tx_end {
+        let Some(payload) = tiles.get(&TileKey::new(tx, ty)) else {
+            continue;
+        };
+        let tile_x0 = (tx * TILE_SIDE) as i32;
+        let x0 = left.max(tile_x0);
+        let x1 = right.min(tile_x0 + TILE_SIDE as i32);
+        match payload {
+            TilePayload::Solid(0) => continue,
+            TilePayload::Solid(rgba) => {
+                let b = rgba.to_le_bytes();
+                let a = b[3];
+                if a == 0 {
+                    continue;
+                }
+                let (ur, ug, ub) = if a == 255 {
+                    (b[0], b[1], b[2])
+                } else {
+                    let af = u32::from(a);
+                    (
+                        ((u32::from(b[0]) * 255 + af / 2) / af).min(255) as u8,
+                        ((u32::from(b[1]) * 255 + af / 2) / af).min(255) as u8,
+                        ((u32::from(b[2]) * 255 + af / 2) / af).min(255) as u8,
+                    )
+                };
+                for x in x0..x1 {
+                    let di = (x - left) as usize;
+                    dst_r[di] = ur;
+                    dst_g[di] = ug;
+                    dst_b[di] = ub;
+                    dst_a[di] = a;
+                }
+            }
+            TilePayload::Pixels(arc) => {
+                let row_off = ly * (TILE_SIDE as usize) * 4;
+                for x in x0..x1 {
+                    let lx = (x - tile_x0) as usize;
+                    let si = row_off + lx * 4;
+                    let a = arc[si + 3];
+                    if a == 0 {
+                        continue;
+                    }
+                    let di = (x - left) as usize;
+                    if a == 255 {
+                        dst_r[di] = arc[si];
+                        dst_g[di] = arc[si + 1];
+                        dst_b[di] = arc[si + 2];
+                        dst_a[di] = 255;
+                    } else {
+                        let af = u32::from(a);
+                        dst_r[di] = ((u32::from(arc[si]) * 255 + af / 2) / af).min(255) as u8;
+                        dst_g[di] = ((u32::from(arc[si + 1]) * 255 + af / 2) / af).min(255) as u8;
+                        dst_b[di] = ((u32::from(arc[si + 2]) * 255 + af / 2) / af).min(255) as u8;
+                        dst_a[di] = a;
+                    }
+                }
+            }
+        }
+    }
+}
+
+fn encode_mask_channel(
+    mask: &LayerMaskData,
+    canvas_w: u32,
+    canvas_h: u32,
+) -> (ExportLayerMask, EncodedChannel) {
+    let bounds = compute_tile_bounds(&mask.tiles, canvas_w, canvas_h);
+    let (top, left, bottom, right) = bounds.unwrap_or((0, 0, 0, 0));
+    let height = (bottom - top).max(0) as usize;
+    let width = (right - left).max(0) as usize;
+
+    let mut ch = encode_packbits_channel(height, |ry, row| {
+        row.resize(width, mask.background);
+        row.fill(mask.background);
+        let y = top + ry as i32;
+        let ty = (y as u32) / TILE_SIDE;
+        let ly = ((y as u32) % TILE_SIDE) as usize;
+        let tx_start = (left as u32) / TILE_SIDE;
+        let tx_end = ((right - 1) as u32) / TILE_SIDE;
+        for tx in tx_start..=tx_end {
+            let Some(payload) = mask.tiles.get(&TileKey::new(tx, ty)) else {
+                continue;
+            };
+            let tile_x0 = (tx * TILE_SIDE) as i32;
+            let x0 = left.max(tile_x0);
+            let x1 = right.min(tile_x0 + TILE_SIDE as i32);
+            match payload {
+                TilePayload::Solid(rgba) => {
+                    let v = rgba.to_le_bytes()[0];
+                    for x in x0..x1 {
+                        row[(x - left) as usize] = v;
+                    }
+                }
+                TilePayload::Pixels(arc) => {
+                    let row_off = ly * (TILE_SIDE as usize) * 4;
+                    for x in x0..x1 {
+                        let lx = (x - tile_x0) as usize;
+                        row[(x - left) as usize] = arc[row_off + lx * 4];
+                    }
+                }
+            }
+        }
+    });
+    ch.id = -2;
+    (
+        ExportLayerMask {
+            top,
+            left,
+            bottom,
+            right,
+            default_color: mask.background,
+            disabled: !mask.enabled,
+        },
+        ch,
+    )
+}
+
+fn empty_rgba_channels() -> Vec<EncodedChannel> {
+    let raw_empty = vec![0u8, 0u8]; // Raw compression with 0 bytes
+    vec![
+        EncodedChannel { id: -1, data: raw_empty.clone() },
+        EncodedChannel { id: 0, data: raw_empty.clone() },
+        EncodedChannel { id: 1, data: raw_empty.clone() },
+        EncodedChannel { id: 2, data: raw_empty },
+    ]
+}
+
+fn collect_export_records(
+    ids: &[uuid::Uuid],
+    doc: &PaintingDocument,
+    out: &mut Vec<ExportLayerRecord>,
+) {
+    for id in ids {
+        let Some(layer) = doc.layers.get(id) else {
+            continue;
+        };
+        let info = &layer.info;
+        let opacity = (info.opacity.clamp(0.0, 1.0) * 255.0).round() as u8;
+        let clipping = u8::from(info.clipped);
+        let flags = u8::from(info.alpha_lock) | (u8::from(!info.visible) << 1);
+
+        let (mask_meta, mask_channel) = match &layer.layer_mask {
+            Some(m) => {
+                let (meta, ch) = encode_mask_channel(m, doc.width, doc.height);
+                (Some(meta), Some(ch))
+            }
+            None => (None, None),
+        };
+
+        match info.kind {
+            LayerKind::Group => {
+                // Closing divider (bottom of group in PSD bottom-to-top stream)
+                out.push(ExportLayerRecord {
+                    top: 0,
+                    left: 0,
+                    bottom: 0,
+                    right: 0,
+                    blend_key: *b"norm",
+                    opacity: 255,
+                    clipping: 0,
+                    flags: 0,
+                    name: "</Layer group>".to_string(),
+                    mask: None,
+                    section_divider: Some((3, None)),
+                    channels: empty_rgba_channels(),
+                });
+                collect_export_records(&info.children, doc, out);
+                let (rec_blend, lsct_blend) = if info.pass_through {
+                    (*b"norm", *b"pass")
+                } else {
+                    let k = *blend_to_psd_key(info.blend);
+                    (k, k)
+                };
+                let mut channels = empty_rgba_channels();
+                if let Some(mc) = mask_channel {
+                    channels.push(mc);
+                }
+                out.push(ExportLayerRecord {
+                    top: 0,
+                    left: 0,
+                    bottom: 0,
+                    right: 0,
+                    blend_key: rec_blend,
+                    opacity,
+                    clipping,
+                    flags,
+                    name: info.name.clone(),
+                    mask: mask_meta,
+                    section_divider: Some((1, Some(lsct_blend))),
+                    channels,
+                });
+            }
+            LayerKind::Paper => {
+                let w = doc.width as usize;
+                let h = doc.height as usize;
+                let white_row = vec![255u8; w];
+                let mut packed_row = Vec::new();
+                packbits_encode_row(&white_row, &mut packed_row);
+                let mut ch_data = Vec::with_capacity(2 + h * 2 + h * packed_row.len());
+                ch_data.extend_from_slice(&1u16.to_be_bytes());
+                let rlen = (packed_row.len() as u16).to_be_bytes();
+                for _ in 0..h {
+                    ch_data.extend_from_slice(&rlen);
+                }
+                for _ in 0..h {
+                    ch_data.extend_from_slice(&packed_row);
+                }
+                let mut channels = vec![
+                    EncodedChannel { id: -1, data: ch_data.clone() },
+                    EncodedChannel { id: 0, data: ch_data.clone() },
+                    EncodedChannel { id: 1, data: ch_data.clone() },
+                    EncodedChannel { id: 2, data: ch_data },
+                ];
+                if let Some(mc) = mask_channel {
+                    channels.push(mc);
+                }
+                out.push(ExportLayerRecord {
+                    top: 0,
+                    left: 0,
+                    bottom: doc.height as i32,
+                    right: doc.width as i32,
+                    blend_key: *blend_to_psd_key(info.blend),
+                    opacity,
+                    clipping,
+                    flags,
+                    name: info.name.clone(),
+                    mask: mask_meta,
+                    section_divider: None,
+                    channels,
+                });
+            }
+            LayerKind::Paint => {
+                let mut channels = if let Some((top, left, bottom, right)) =
+                    compute_tile_bounds(&layer.tiles, doc.width, doc.height)
+                {
+                    let h = (bottom - top) as usize;
+                    let w = (right - left) as usize;
+                    let mut tbl_r = vec![0u8; h * 2];
+                    let mut tbl_g = vec![0u8; h * 2];
+                    let mut tbl_b = vec![0u8; h * 2];
+                    let mut tbl_a = vec![0u8; h * 2];
+                    let mut pay_r = Vec::new();
+                    let mut pay_g = Vec::new();
+                    let mut pay_b = Vec::new();
+                    let mut pay_a = Vec::new();
+                    let mut row_r = Vec::with_capacity(w);
+                    let mut row_g = Vec::with_capacity(w);
+                    let mut row_b = Vec::with_capacity(w);
+                    let mut row_a = Vec::with_capacity(w);
+                    let mut packed = Vec::new();
+
+                    for ry in 0..h {
+                        sample_tile_row_rgba(
+                            &layer.tiles,
+                            top + ry as i32,
+                            left,
+                            right,
+                            &mut row_r,
+                            &mut row_g,
+                            &mut row_b,
+                            &mut row_a,
+                        );
+                        for (raw, tbl, pay) in [
+                            (&row_r, &mut tbl_r, &mut pay_r),
+                            (&row_g, &mut tbl_g, &mut pay_g),
+                            (&row_b, &mut tbl_b, &mut pay_b),
+                            (&row_a, &mut tbl_a, &mut pay_a),
+                        ] {
+                            packed.clear();
+                            packbits_encode_row(raw, &mut packed);
+                            let len_u16 = (packed.len() as u16).to_be_bytes();
+                            tbl[ry * 2..ry * 2 + 2].copy_from_slice(&len_u16);
+                            pay.extend_from_slice(&packed);
+                        }
+                    }
+
+                    let finish = |id: i16, tbl: Vec<u8>, pay: Vec<u8>| -> EncodedChannel {
+                        let mut data = Vec::with_capacity(2 + tbl.len() + pay.len());
+                        data.extend_from_slice(&1u16.to_be_bytes());
+                        data.extend_from_slice(&tbl);
+                        data.extend_from_slice(&pay);
+                        EncodedChannel { id, data }
+                    };
+                    vec![
+                        finish(-1, tbl_a, pay_a),
+                        finish(0, tbl_r, pay_r),
+                        finish(1, tbl_g, pay_g),
+                        finish(2, tbl_b, pay_b),
+                    ]
+                } else {
+                    empty_rgba_channels()
+                };
+
+                let (top, left, bottom, right) =
+                    compute_tile_bounds(&layer.tiles, doc.width, doc.height).unwrap_or((0, 0, 0, 0));
+                if let Some(mc) = mask_channel {
+                    channels.push(mc);
+                }
+                out.push(ExportLayerRecord {
+                    top,
+                    left,
+                    bottom,
+                    right,
+                    blend_key: *blend_to_psd_key(info.blend),
+                    opacity,
+                    clipping,
+                    flags,
+                    name: info.name.clone(),
+                    mask: mask_meta,
+                    section_divider: None,
+                    channels,
+                });
+            }
+        }
+    }
+}
+
+fn write_image_resources<W: std::io::Write>(
+    w: &mut W,
+    dpi: u32,
+    icc: &[u8],
+) -> IoResult<()> {
+    let mut res = Vec::with_capacity(64 + icc.len());
+    // 1005 (0x03ED): ResolutionInfo (16 bytes)
+    res.extend_from_slice(b"8BIM");
+    res.extend_from_slice(&1005u16.to_be_bytes());
+    res.extend_from_slice(&0u16.to_be_bytes()); // empty pascal string padded to 2 bytes
+    res.extend_from_slice(&16u32.to_be_bytes());
+    let fixed_dpi = dpi.max(1).saturating_mul(65536);
+    res.extend_from_slice(&fixed_dpi.to_be_bytes());
+    res.extend_from_slice(&1i16.to_be_bytes()); // pixels/inch
+    res.extend_from_slice(&1i16.to_be_bytes()); // width unit: inches
+    res.extend_from_slice(&fixed_dpi.to_be_bytes());
+    res.extend_from_slice(&1i16.to_be_bytes()); // pixels/inch
+    res.extend_from_slice(&1i16.to_be_bytes()); // height unit: inches
+
+    // 1039 (0x040F): ICC Profile
+    if !icc.is_empty() {
+        res.extend_from_slice(b"8BIM");
+        res.extend_from_slice(&1039u16.to_be_bytes());
+        res.extend_from_slice(&0u16.to_be_bytes());
+        res.extend_from_slice(&(icc.len() as u32).to_be_bytes());
+        res.extend_from_slice(icc);
+        if icc.len() % 2 == 1 {
+            res.push(0);
+        }
+    }
+
+    w.write_all(&(res.len() as u32).to_be_bytes())?;
+    w.write_all(&res)?;
+    Ok(())
+}
+
+fn write_layer_extra_data(rec: &ExportLayerRecord) -> Vec<u8> {
+    let mut extra = Vec::new();
+    // Layer Mask / Adjustment Layer Data
+    if let Some(ref m) = rec.mask {
+        extra.extend_from_slice(&20u32.to_be_bytes());
+        extra.extend_from_slice(&m.top.to_be_bytes());
+        extra.extend_from_slice(&m.left.to_be_bytes());
+        extra.extend_from_slice(&m.bottom.to_be_bytes());
+        extra.extend_from_slice(&m.right.to_be_bytes());
+        extra.push(m.default_color);
+        extra.push(if m.disabled { 2u8 } else { 0u8 });
+        extra.extend_from_slice(&[0u8, 0u8]);
+    } else {
+        extra.extend_from_slice(&0u32.to_be_bytes());
+    }
+    // Layer Blending Ranges Data (empty)
+    extra.extend_from_slice(&0u32.to_be_bytes());
+
+    // Pascal Layer Name padded to multiple of 4 bytes
+    let ascii_name: Vec<u8> = rec
+        .name
+        .chars()
+        .take(255)
+        .map(|c| if c.is_ascii() && !c.is_ascii_control() { c as u8 } else { b'?' })
+        .collect();
+    let pascal_len = 1 + ascii_name.len();
+    extra.push(ascii_name.len() as u8);
+    extra.extend_from_slice(&ascii_name);
+    let pad = (4 - (pascal_len % 4)) % 4;
+    extra.resize(extra.len() + pad, 0u8);
+
+    // Additional Layer Info: Unicode layer name (`luni`)
+    let utf16: Vec<u16> = rec.name.encode_utf16().collect();
+    let mut luni = Vec::with_capacity(4 + utf16.len() * 2);
+    luni.extend_from_slice(&(utf16.len() as u32).to_be_bytes());
+    for u in utf16 {
+        luni.extend_from_slice(&u.to_be_bytes());
+    }
+    extra.extend_from_slice(b"8BIMluni");
+    extra.extend_from_slice(&(luni.len() as u32).to_be_bytes());
+    extra.extend_from_slice(&luni);
+    if luni.len() % 2 == 1 {
+        extra.push(0);
+    }
+
+    // Additional Layer Info: Section Divider (`lsct`) for groups
+    if let Some((div_type, blend_opt)) = rec.section_divider {
+        let len: u32 = if blend_opt.is_some() { 12 } else { 4 };
+        extra.extend_from_slice(b"8BIMlsct");
+        extra.extend_from_slice(&len.to_be_bytes());
+        extra.extend_from_slice(&div_type.to_be_bytes());
+        if let Some(bk) = blend_opt {
+            extra.extend_from_slice(b"8BIM");
+            extra.extend_from_slice(&bk);
+        }
+    }
+
+    extra
+}
+
+fn write_psd_stream<W: std::io::Write>(
+    w: &mut W,
+    doc: &PaintingDocument,
+    mut read_merged_band: impl FnMut(u32, u32, &mut [u8]) -> IoResult<()>,
+) -> IoResult<()> {
+    let width = doc.width;
+    let height = doc.height;
+    if !(1..=MAX_CANVAS_SIDE).contains(&width) || !(1..=MAX_CANVAS_SIDE).contains(&height) {
+        return Err(IoError::InvalidArg(format!(
+            "PSD 导出尺寸超出范围 ({width}×{height})"
+        )));
+    }
+    doc.validate()?;
+    let icc = crate::image_io::encode_icc_profile(doc.color_space)?;
+
+    // 1. File Header (26 bytes)
+    w.write_all(b"8BPS")?;
+    w.write_all(&1u16.to_be_bytes())?; // version 1
+    w.write_all(&[0u8; 6])?; // reserved
+    w.write_all(&4u16.to_be_bytes())?; // RGBA composite channels
+    w.write_all(&height.to_be_bytes())?;
+    w.write_all(&width.to_be_bytes())?;
+    w.write_all(&8u16.to_be_bytes())?; // 8 bits per channel
+    w.write_all(&3u16.to_be_bytes())?; // RGB color mode
+
+    // 2. Color Mode Data
+    w.write_all(&0u32.to_be_bytes())?;
+
+    // 3. Image Resources (DPI + ICC Profile)
+    write_image_resources(w, doc.dpi, &icc)?;
+
+    // 4. Layer and Mask Information Section
+    let mut records = Vec::new();
+    collect_export_records(&doc.roots, doc, &mut records);
+
+    let mut layer_info = Vec::new();
+    let layer_count = -(records.len() as i16);
+    layer_info.extend_from_slice(&layer_count.to_be_bytes());
+    for rec in &records {
+        layer_info.extend_from_slice(&rec.top.to_be_bytes());
+        layer_info.extend_from_slice(&rec.left.to_be_bytes());
+        layer_info.extend_from_slice(&rec.bottom.to_be_bytes());
+        layer_info.extend_from_slice(&rec.right.to_be_bytes());
+        layer_info.extend_from_slice(&(rec.channels.len() as u16).to_be_bytes());
+        for ch in &rec.channels {
+            layer_info.extend_from_slice(&ch.id.to_be_bytes());
+            layer_info.extend_from_slice(&(ch.data.len() as u32).to_be_bytes());
+        }
+        layer_info.extend_from_slice(b"8BIM");
+        layer_info.extend_from_slice(&rec.blend_key);
+        layer_info.push(rec.opacity);
+        layer_info.push(rec.clipping);
+        layer_info.push(rec.flags);
+        layer_info.push(0); // filler
+        let extra = write_layer_extra_data(rec);
+        layer_info.extend_from_slice(&(extra.len() as u32).to_be_bytes());
+        layer_info.extend_from_slice(&extra);
+    }
+    for rec in &records {
+        for ch in &rec.channels {
+            layer_info.extend_from_slice(&ch.data);
+        }
+    }
+    if layer_info.len() % 2 == 1 {
+        layer_info.push(0);
+    }
+
+    let global_mask_len: usize = 4; // 0u32
+    let mtrn_block: &[u8] = b"8BIMMtrn\x00\x00\x00\x00";
+    let layer_and_mask_len = 4 + layer_info.len() + global_mask_len + mtrn_block.len();
+    w.write_all(&(layer_and_mask_len as u32).to_be_bytes())?;
+    w.write_all(&(layer_info.len() as u32).to_be_bytes())?;
+    w.write_all(&layer_info)?;
+    w.write_all(&0u32.to_be_bytes())?; // empty global layer mask info
+    w.write_all(mtrn_block)?; // merged transparency tag
+
+    // 5. Image Data Section (composite preview, 4 planar PackBits channels)
+    let h = height as usize;
+    let w_px = width as usize;
+    let mut table_r = vec![0u8; h * 2];
+    let mut table_g = vec![0u8; h * 2];
+    let mut table_b = vec![0u8; h * 2];
+    let mut table_a = vec![0u8; h * 2];
+    let mut plane_r = Vec::new();
+    let mut plane_g = Vec::new();
+    let mut plane_b = Vec::new();
+    let mut plane_a = Vec::new();
+    let mut row_r = vec![0u8; w_px];
+    let mut row_g = vec![0u8; w_px];
+    let mut row_b = vec![0u8; w_px];
+    let mut row_a = vec![0u8; w_px];
+    let mut packed = Vec::new();
+    let mut band_buf = Vec::new();
+
+    let mut y = 0u32;
+    while y < height {
+        let bh = (height - y).min(TILE_SIDE);
+        band_buf.resize(w_px * (bh as usize) * 4, 0);
+        read_merged_band(y, bh, &mut band_buf)?;
+        crate::image_io::unpremultiply_rgba_in_place(&mut band_buf);
+        for ry in 0..(bh as usize) {
+            let gy = (y as usize) + ry;
+            let row_off = ry * w_px * 4;
+            for x in 0..w_px {
+                let si = row_off + x * 4;
+                row_r[x] = band_buf[si];
+                row_g[x] = band_buf[si + 1];
+                row_b[x] = band_buf[si + 2];
+                row_a[x] = band_buf[si + 3];
+            }
+            for (raw, tbl, pay) in [
+                (&row_r, &mut table_r, &mut plane_r),
+                (&row_g, &mut table_g, &mut plane_g),
+                (&row_b, &mut table_b, &mut plane_b),
+                (&row_a, &mut table_a, &mut plane_a),
+            ] {
+                packed.clear();
+                packbits_encode_row(raw, &mut packed);
+                let len_u16 = (packed.len() as u16).to_be_bytes();
+                tbl[gy * 2..gy * 2 + 2].copy_from_slice(&len_u16);
+                pay.extend_from_slice(&packed);
+            }
+        }
+        y += bh;
+    }
+
+    w.write_all(&1u16.to_be_bytes())?; // PackBits RLE
+    w.write_all(&table_r)?;
+    w.write_all(&table_g)?;
+    w.write_all(&table_b)?;
+    w.write_all(&table_a)?;
+    w.write_all(&plane_r)?;
+    w.write_all(&plane_g)?;
+    w.write_all(&plane_b)?;
+    w.write_all(&plane_a)?;
+    Ok(())
+}
+
+/// Exports a layered PSD v1 document into an in-memory byte vector.
+pub fn export_psd_bytes<F>(doc: &PaintingDocument, read_merged_band: F) -> IoResult<Vec<u8>>
+where
+    F: FnMut(u32, u32, &mut [u8]) -> IoResult<()>,
+{
+    let mut bytes = Vec::new();
+    write_psd_stream(&mut bytes, doc, read_merged_band)?;
+    Ok(bytes)
+}
+
+/// Atomically exports a layered PSD v1 document to `path`.
+pub fn export_psd<F>(path: &Path, doc: &PaintingDocument, read_merged_band: F) -> IoResult<()>
+where
+    F: FnMut(u32, u32, &mut [u8]) -> IoResult<()>,
+{
+    let parent = path
+        .parent()
+        .filter(|p| !p.as_os_str().is_empty())
+        .unwrap_or_else(|| Path::new("."));
+    std::fs::create_dir_all(parent)?;
+    let temp_path = parent.join(format!(".inkstone-export-{}", uuid::Uuid::new_v4()));
+    let write_res = (|| -> IoResult<()> {
+        let file = File::create(&temp_path)?;
+        let mut writer = std::io::BufWriter::with_capacity(256 * 1024, file);
+        write_psd_stream(&mut writer, doc, read_merged_band)?;
+        std::io::Write::flush(&mut writer)?;
+        let file = writer.into_inner().map_err(|e| e.into_error())?;
+        file.sync_all()?;
+        Ok(())
+    })();
+    if let Err(err) = write_res {
+        let _ = std::fs::remove_file(&temp_path);
+        return Err(err);
+    }
+    if let Err(err) = std::fs::rename(&temp_path, path) {
+        let _ = std::fs::remove_file(&temp_path);
+        return Err(err.into());
+    }
+    Ok(())
+}
+
 #[cfg(test)]
 mod zip_geometry_tests {
     use super::*;
@@ -1828,5 +2579,89 @@ mod zip_geometry_tests {
             assert!(ZipStream::new(0, 0, limit + 1, 1, predicted).is_err());
             assert!(ZipStream::new(0, 0, 1, limit + 1, predicted).is_err());
         }
+    }
+
+    #[test]
+    fn packbits_roundtrip_edge_cases() {
+        let cases: Vec<Vec<u8>> = vec![
+            vec![],
+            vec![42],
+            vec![7; 300],
+            (0..255u8).collect(),
+            vec![1, 1, 1, 2, 3, 4, 4, 4, 4, 5, 6, 7, 8, 8, 9, 9, 9, 9, 9],
+        ];
+        for src in cases {
+            let mut packed = Vec::new();
+            packbits_encode_row(&src, &mut packed);
+            let mut dst = vec![0u8; src.len()];
+            unpack_packbits_row(&packed, src.len(), 0, src.len(), &mut dst).expect("packbits decode should succeed");
+            assert_eq!(dst, src);
+        }
+    }
+
+    #[test]
+    fn export_psd_roundtrip_preserves_layers_groups_masks_blends_dpi_and_icc() {
+        let w = 64u32;
+        let h = 48u32;
+        let mut doc = PaintingDocument::blank(w, h, true, CanvasColorSpace::DisplayP3, 300).unwrap();
+
+        // Create a painted layer with Chinese name, custom blend, opacity, alpha lock, and mask.
+        let mut paint_info = LayerInfo::new("线稿层", LayerKind::Paint);
+        paint_info.blend = BlendMode::Multiply;
+        paint_info.opacity = 0.6;
+        paint_info.alpha_lock = true;
+        paint_info.visible = false;
+        let paint_id = paint_info.id;
+        let mut paint_layer = LayerData::new(paint_info);
+        let mut tile_px = vec![0u8; TILE_BYTES];
+        // Premultiplied semi-transparent red at (10, 12)
+        tile_px[(12 * TILE_SIDE as usize + 10) * 4..][..4].copy_from_slice(&[128, 0, 0, 128]);
+        paint_layer.tiles.insert(TileKey::new(0, 0), TilePayload::from_tile_vec(tile_px).unwrap().unwrap());
+        let mut mask = LayerMaskData::new(255);
+        mask.enabled = false;
+        paint_layer.layer_mask = Some(mask);
+
+        // Nested pass-through group containing the paint layer
+        let mut group_info = LayerInfo::new("角色组", LayerKind::Group);
+        group_info.pass_through = true;
+        group_info.children = vec![paint_id];
+        let group_id = group_info.id;
+        let group_layer = LayerData::new(group_info);
+
+        doc.layers.insert(paint_id, paint_layer);
+        doc.layers.insert(group_id, group_layer);
+        doc.roots.push(group_id);
+        doc.active = paint_id;
+
+        let bytes = export_psd_bytes(&doc, |_y, bh, dst| {
+            let expected = (w as usize) * (bh as usize) * 4;
+            dst[..expected].fill(255);
+            Ok(())
+        }).unwrap();
+
+        let imported = import_psd_bytes_with_report(&bytes, "test").unwrap();
+        assert!(imported.report.warnings.is_empty(), "unexpected warnings: {:?}", imported.report.warnings);
+        let out = imported.document;
+        assert_eq!(out.width, w);
+        assert_eq!(out.height, h);
+        assert_eq!(out.dpi, 300);
+        assert_eq!(out.color_space, CanvasColorSpace::DisplayP3);
+        assert_eq!(out.roots.len(), 3);
+
+        let grp = &out.layers[&out.roots[2]];
+        assert_eq!(grp.info.kind, LayerKind::Group);
+        assert_eq!(grp.info.name, "角色组");
+        assert!(grp.info.pass_through);
+        assert_eq!(grp.info.children.len(), 1);
+
+        let child = &out.layers[&grp.info.children[0]];
+        assert_eq!(child.info.name, "线稿层");
+        assert_eq!(child.info.blend, BlendMode::Multiply);
+        assert!((child.info.opacity - 0.6).abs() < 0.01);
+        assert!(child.info.alpha_lock);
+        assert!(!child.info.visible);
+        let m = child.layer_mask.as_ref().expect("mask should roundtrip");
+        assert_eq!(m.background, 255);
+        assert!(!m.enabled);
     }
 }

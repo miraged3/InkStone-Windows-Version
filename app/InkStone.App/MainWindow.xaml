@@ -158,7 +158,7 @@
                     Click="Export_Click"
                     AutomationProperties.AutomationId="BtnTitleExport"
                     AutomationProperties.Name="导出"
-                    ToolTipService.ToolTip="导出 PNG / JPEG / 画稿">
+                    ToolTipService.ToolTip="导出 PSD / 图片 / 画稿">
                     <AppBarButton.Icon>
                         <FontIcon Glyph="&#xEDE1;" />
                     </AppBarButton.Icon>
@@ -190,7 +190,7 @@
                         <MenuFlyoutSeparator />
                         <MenuFlyoutItem x:Name="MenuFileSave" Text="保存画稿" Click="Save_Click" />
                         <MenuFlyoutItem x:Name="MenuFileSaveAs" Text="另存为…" Click="MenuSaveAs_Click" />
-                        <MenuFlyoutItem x:Name="MenuFileExport" Text="导出 PNG / JPEG…" Click="Export_Click" />
+                        <MenuFlyoutItem x:Name="MenuFileExport" Text="导出 PSD / 图片…" Click="Export_Click" />
                         <MenuFlyoutSeparator />
                         <MenuFlyoutItem Text="退出砚绘" Click="MenuExit_Click" />
                     </MenuBarItem>

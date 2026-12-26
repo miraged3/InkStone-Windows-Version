@@ -6,7 +6,7 @@ use std::path::Path;
 use uuid::Uuid;
 
 use inkstone_io::{
-    export_banded, import_image_with_report, read_inkstone, write_inkstone,
+    export_banded, export_psd, import_image_with_report, read_inkstone, write_inkstone,
     BlendMode as IoBlendMode, CanvasColorSpace as IoColorSpace, ExportImageFormat, IoError,
     LayerData, LayerInfo as IoLayerInfo, LayerKind as IoLayerKind, LayerMaskData, PaintingDocument,
     TileKey as IoTileKey, TilePayload,
@@ -346,6 +346,24 @@ impl<G: GpuBackend> Engine<G> {
         if format == ExportImageFormat::Inkstone {
             // An exported copy must not change the recovery baseline of the open project.
             write_inkstone(&self.to_io_document()?, path)?;
+            return Ok(());
+        }
+        if format == ExportImageFormat::Psd {
+            let io_doc = self.to_io_document()?;
+            let h = self.doc.height as u32;
+            let background = self.read_merged_background()?;
+            let mut work_tiles = Vec::new();
+            let tile_side = TILE_SIDE as u32;
+            export_psd(path, &io_doc, |y_start, bh, dst| {
+                let expected_h = (h - y_start).min(tile_side);
+                if y_start % tile_side != 0 || bh != expected_h {
+                    return Err(IoError::InvalidArg(format!(
+                        "PSD 导出条带未按 256px 瓦片边界对齐 (y={y_start}, bh={bh}, expected={expected_h})"
+                    )));
+                }
+                self.read_merged_row((y_start / tile_side) as i32, dst, background, &mut work_tiles)
+                    .map_err(|e| IoError::Io(std::io::Error::other(e.to_string())))
+            })?;
             return Ok(());
         }
         let w = self.doc.width as u32;

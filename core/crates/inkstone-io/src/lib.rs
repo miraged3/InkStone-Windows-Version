@@ -31,7 +31,8 @@ pub use native_format::{
     MAGIC_V2, MAGIC_V3, MAX_MANIFEST_BYTES, REFERENCE_BIT,
 };
 pub use psd::{
-    import_psd, import_psd_bytes, import_psd_bytes_with_report, import_psd_with_report,
+    export_psd, export_psd_bytes, import_psd, import_psd_bytes, import_psd_bytes_with_report,
+    import_psd_with_report,
 };
 pub use types::{
     BlendMode, BrushFamily, BrushPreset, BrushPresetGroup, BrushProfile, BrushRecipe,

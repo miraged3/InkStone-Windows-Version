@@ -474,7 +474,7 @@ public static class ShortcutActionMetadata
         ShortcutAction.FileReturnGallery => "返回作品库",
         ShortcutAction.FileSave => "保存画稿",
         ShortcutAction.FileSaveAs => "另存为…",
-        ShortcutAction.FileExport => "导出 PNG / JPEG…",
+        ShortcutAction.FileExport => "导出 PSD / 图片…",
 
         ShortcutAction.PanelToggleInspector => "显示或隐藏检查器",
         ShortcutAction.PanelBrushLibrary => "打开笔刷库",
@@ -584,7 +584,7 @@ public static class ShortcutActionMetadata
         ShortcutAction.FileReturnGallery => "gallery return library zuopinku",
         ShortcutAction.FileSave => "save baocun",
         ShortcutAction.FileSaveAs => "save as lingcunwei",
-        ShortcutAction.FileExport => "export png jpeg daochu",
+        ShortcutAction.FileExport => "export psd png jpeg tiff webp bmp daochu",
         ShortcutAction.PanelToggleInspector => "inspector sidebar jianchaqi",
         ShortcutAction.PanelBrushLibrary => "brush library bishuku",
         ShortcutAction.PanelBrushParams => "brush parameters studio bishu canshu",

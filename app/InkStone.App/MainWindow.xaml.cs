@@ -355,11 +355,21 @@ public sealed partial class MainWindow : Window
 
     private async Task ExportAsync(Guid? id, string? path, bool verified)
     {
+        if (ViewModel.HasActiveShapeDraft) ViewModel.CommitActiveShapeDraft();
         var formatCombo = new ComboBox
         {
             Header = "导出格式",
             HorizontalAlignment = HorizontalAlignment.Stretch,
-            ItemsSource = new[] { "PNG 无损图像 (.png)", "JPEG 图像 (.jpg)", "砚绘画稿 (.inkstone)", "TIFF 图像 (.tiff)", "WebP 图像 (.webp)", "BMP 位图 (.bmp)" },
+            ItemsSource = new[]
+            {
+                "PNG 无损图像 (.png)",
+                "JPEG 图像 (.jpg)",
+                "Photoshop 分层文档 (.psd)",
+                "砚绘画稿 (.inkstone)",
+                "TIFF 图像 (.tiff)",
+                "WebP 图像 (.webp)",
+                "BMP 位图 (.bmp)",
+            },
             SelectedIndex = 0,
         };
         var qualitySlider = new Slider
@@ -390,10 +400,11 @@ public sealed partial class MainWindow : Window
         var (fmt, ext, desc) = formatCombo.SelectedIndex switch
         {
             1 => (InkExportFormat.Jpeg, ".jpg", "JPEG 图像"),
-            2 => (InkExportFormat.Inkstone, ".inkstone", "砚绘画稿"),
-            3 => (InkExportFormat.Tiff, ".tiff", "TIFF 图像"),
-            4 => (InkExportFormat.WebP, ".webp", "WebP 图像"),
-            5 => (InkExportFormat.Bmp, ".bmp", "BMP 位图"),
+            2 => (InkExportFormat.Psd, ".psd", "Photoshop 分层文档"),
+            3 => (InkExportFormat.Inkstone, ".inkstone", "砚绘画稿"),
+            4 => (InkExportFormat.Tiff, ".tiff", "TIFF 图像"),
+            5 => (InkExportFormat.WebP, ".webp", "WebP 图像"),
+            6 => (InkExportFormat.Bmp, ".bmp", "BMP 位图"),
             _ => (InkExportFormat.Png, ".png", "PNG 图像"),
         };
 

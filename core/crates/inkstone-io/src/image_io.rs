@@ -37,6 +37,7 @@ pub enum ExportImageFormat {
     Tiff = 3,
     Bmp = 4,
     Webp = 5,
+    Psd = 6,
 }
 
 impl ExportImageFormat {
@@ -48,6 +49,7 @@ impl ExportImageFormat {
             3 => Some(Self::Tiff),
             4 => Some(Self::Bmp),
             5 => Some(Self::Webp),
+            6 => Some(Self::Psd),
             _ => None,
         }
     }
@@ -147,6 +149,11 @@ pub fn export_banded(
             "请使用画稿保存功能导出 InkStone 格式。".into(),
         ));
     }
+    if format == ExportImageFormat::Psd {
+        return Err(IoError::InvalidArg(
+            "请使用分层 PSD 导出功能导出 PSD 格式。".into(),
+        ));
+    }
 
     let parent = path
         .parent()
@@ -212,7 +219,7 @@ pub fn export_banded(
             ExportImageFormat::Webp => {
                 export_webp_banded(&mut writer, width, height, resolved_dpi, icc, &mut read_band)?;
             }
-            ExportImageFormat::Inkstone => unreachable!(),
+            ExportImageFormat::Inkstone | ExportImageFormat::Psd => unreachable!(),
         }
         writer.flush()?;
         let file = writer.into_inner().map_err(|e| e.into_error())?;
@@ -964,6 +971,14 @@ fn rgb_profile(space: CanvasColorSpace) -> ColorProfile {
         CanvasColorSpace::DisplayP3 => ColorProfile::new_display_p3(),
         CanvasColorSpace::AdobeRgb => ColorProfile::new_adobe_rgb(),
     }
+}
+
+pub(crate) fn encode_icc_profile(space: CanvasColorSpace) -> IoResult<Vec<u8>> {
+    let mut profile = rgb_profile(space);
+    profile.cicp = None;
+    profile
+        .encode()
+        .map_err(|err| IoError::Format(format!("无法生成导出色彩配置：{err}")))
 }
 
 /// Decodes a raster for insertion into an existing canvas. Filter premultiplied pixels
