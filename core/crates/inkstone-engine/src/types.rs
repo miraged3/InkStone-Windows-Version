@@ -619,10 +619,11 @@ pub enum Tool {
     Hand = 11,
     Zoom = 12,
     Liquify = 13,
+    Shape = 14,
 }
 
 impl Tool {
-    pub const ALL: [Self; 14] = [
+    pub const ALL: [Self; 15] = [
         Self::Brush,
         Self::Smudge,
         Self::Eraser,
@@ -637,6 +638,7 @@ impl Tool {
         Self::Hand,
         Self::Zoom,
         Self::Liquify,
+        Self::Shape,
     ];
 
     pub fn from_i32(v: i32) -> Option<Self> {
@@ -655,6 +657,7 @@ impl Tool {
             11 => Some(Self::Hand),
             12 => Some(Self::Zoom),
             13 => Some(Self::Liquify),
+            14 => Some(Self::Shape),
             _ => None,
         }
     }
@@ -675,6 +678,7 @@ impl Tool {
             Self::Hand => "抓手",
             Self::Zoom => "缩放",
             Self::Liquify => "液化",
+            Self::Shape => "形状",
         }
     }
 
@@ -688,6 +692,182 @@ impl Tool {
 
     pub fn has_selection_commands(self) -> bool {
         matches!(self, Self::Lasso | Self::Wand)
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default, Serialize, Deserialize)]
+#[repr(i32)]
+pub enum ShapeKind {
+    #[default]
+    Rectangle = 0,
+    RoundedRectangle = 1,
+    Ellipse = 2,
+    Triangle = 3,
+    Polygon = 4,
+    Line = 5,
+}
+
+impl ShapeKind {
+    pub fn from_i32(v: i32) -> Option<Self> {
+        match v {
+            0 => Some(Self::Rectangle),
+            1 => Some(Self::RoundedRectangle),
+            2 => Some(Self::Ellipse),
+            3 => Some(Self::Triangle),
+            4 => Some(Self::Polygon),
+            5 => Some(Self::Line),
+            _ => None,
+        }
+    }
+
+    pub fn layer_prefix(self) -> &'static str {
+        match self {
+            Self::Rectangle => "矩形",
+            Self::RoundedRectangle => "圆角矩形",
+            Self::Ellipse => "椭圆",
+            Self::Triangle => "三角形",
+            Self::Polygon => "多边形",
+            Self::Line => "直线",
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default, Serialize, Deserialize)]
+#[repr(i32)]
+pub enum ShapeMode {
+    #[default]
+    ShapeLayer = 0,
+    Pixels = 1,
+    Selection = 2,
+}
+
+impl ShapeMode {
+    pub fn from_i32(v: i32) -> Option<Self> {
+        match v {
+            0 => Some(Self::ShapeLayer),
+            1 => Some(Self::Pixels),
+            2 => Some(Self::Selection),
+            _ => None,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default, Serialize, Deserialize)]
+#[repr(i32)]
+pub enum ShapeStrokeAlign {
+    Inside = 0,
+    #[default]
+    Center = 1,
+    Outside = 2,
+}
+
+impl ShapeStrokeAlign {
+    pub fn from_i32(v: i32) -> Option<Self> {
+        match v {
+            0 => Some(Self::Inside),
+            1 => Some(Self::Center),
+            2 => Some(Self::Outside),
+            _ => None,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default, Serialize, Deserialize)]
+#[repr(i32)]
+pub enum ShapeDashStyle {
+    #[default]
+    Solid = 0,
+    Dashed = 1,
+    Dotted = 2,
+}
+
+impl ShapeDashStyle {
+    pub fn from_i32(v: i32) -> Option<Self> {
+        match v {
+            0 => Some(Self::Solid),
+            1 => Some(Self::Dashed),
+            2 => Some(Self::Dotted),
+            _ => None,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default, Serialize, Deserialize)]
+#[repr(i32)]
+pub enum ShapeLineCap {
+    Butt = 0,
+    #[default]
+    Round = 1,
+    Square = 2,
+}
+
+impl ShapeLineCap {
+    pub fn from_i32(v: i32) -> Option<Self> {
+        match v {
+            0 => Some(Self::Butt),
+            1 => Some(Self::Round),
+            2 => Some(Self::Square),
+            _ => None,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+pub struct ShapeParams {
+    pub kind: ShapeKind,
+    pub mode: ShapeMode,
+    pub x: f32,
+    pub y: f32,
+    pub width: f32,
+    pub height: f32,
+    pub rotation: f32,
+    pub corner_radius: f32,
+    pub polygon_sides: i32,
+    pub star_ratio: f32,
+    pub fill_color: InkColor,
+    pub fill_alpha: f32,
+    pub stroke_color: InkColor,
+    pub stroke_alpha: f32,
+    pub stroke_width: f32,
+    pub stroke_align: ShapeStrokeAlign,
+    pub stroke_dash: ShapeDashStyle,
+    pub stroke_cap: ShapeLineCap,
+    pub opacity: f32,
+    pub fill_enabled: bool,
+    pub stroke_enabled: bool,
+    pub pigment: bool,
+    pub arrow_start: bool,
+    pub arrow_end: bool,
+}
+
+impl Default for ShapeParams {
+    fn default() -> Self {
+        Self {
+            kind: ShapeKind::Rectangle,
+            mode: ShapeMode::ShapeLayer,
+            x: 0.0,
+            y: 0.0,
+            width: 0.0,
+            height: 0.0,
+            rotation: 0.0,
+            corner_radius: 0.0,
+            polygon_sides: 5,
+            star_ratio: 1.0,
+            fill_color: InkColor::BLACK,
+            fill_alpha: 1.0,
+            stroke_color: InkColor::BLACK,
+            stroke_alpha: 1.0,
+            stroke_width: 4.0,
+            stroke_align: ShapeStrokeAlign::Center,
+            stroke_dash: ShapeDashStyle::Solid,
+            stroke_cap: ShapeLineCap::Round,
+            opacity: 1.0,
+            fill_enabled: true,
+            stroke_enabled: false,
+            pigment: false,
+            arrow_start: false,
+            arrow_end: false,
+        }
     }
 }
 

@@ -248,6 +248,33 @@ public sealed class OverlayRenderer
     };
     private readonly Shape[] _transformHandles = new Shape[9];
 
+    // Live Shape overlay (PS vector path outline + bbox + 8 scale + rotate + 4 corner + 2 line handles)
+    private readonly Path _shapeOutlineBack = new()
+    {
+        Stroke = new SolidColorBrush(Color.FromArgb(140, 0, 0, 0)),
+        StrokeThickness = 2.6,
+        IsHitTestVisible = false,
+        Visibility = Visibility.Collapsed,
+    };
+    private readonly Path _shapeOutline = new()
+    {
+        Stroke = new SolidColorBrush(Color.FromArgb(255, 0, 120, 212)),
+        StrokeThickness = 1.4,
+        IsHitTestVisible = false,
+        Visibility = Visibility.Collapsed,
+    };
+    private readonly Path _shapeBox = new()
+    {
+        Stroke = new SolidColorBrush(Color.FromArgb(210, 0, 120, 212)),
+        StrokeThickness = 1.1,
+        StrokeDashArray = [4.0, 3.0],
+        IsHitTestVisible = false,
+        Visibility = Visibility.Collapsed,
+    };
+    private readonly Shape[] _shapeScaleHandles = new Shape[9];
+    private readonly Ellipse[] _shapeCornerHandles = new Ellipse[4];
+    private readonly Ellipse[] _shapeLineHandles = new Ellipse[2];
+
     public OverlayRenderer(Canvas canvas)
     {
         _canvas = canvas;
@@ -278,6 +305,53 @@ public sealed class OverlayRenderer
             shape.Visibility = Visibility.Collapsed;
             _transformHandles[i] = shape;
             _canvas.Children.Add(shape);
+        }
+
+        _canvas.Children.Add(_shapeOutlineBack);
+        _canvas.Children.Add(_shapeOutline);
+        _canvas.Children.Add(_shapeBox);
+        for (int i = 0; i < 9; i++)
+        {
+            Shape shape = i == 8
+                ? new Ellipse { Width = 8, Height = 8 }
+                : new Rectangle { Width = 8, Height = 8, RadiusX = 1.5, RadiusY = 1.5 };
+            shape.Fill = new SolidColorBrush(Colors.White);
+            shape.Stroke = new SolidColorBrush(Color.FromArgb(255, 0, 120, 212));
+            shape.StrokeThickness = 1.3;
+            shape.IsHitTestVisible = false;
+            shape.Visibility = Visibility.Collapsed;
+            _shapeScaleHandles[i] = shape;
+            _canvas.Children.Add(shape);
+        }
+        for (int i = 0; i < 4; i++)
+        {
+            var c = new Ellipse
+            {
+                Width = 9,
+                Height = 9,
+                Fill = new SolidColorBrush(Colors.White),
+                Stroke = new SolidColorBrush(Color.FromArgb(255, 0, 120, 212)),
+                StrokeThickness = 1.6,
+                IsHitTestVisible = false,
+                Visibility = Visibility.Collapsed,
+            };
+            _shapeCornerHandles[i] = c;
+            _canvas.Children.Add(c);
+        }
+        for (int i = 0; i < 2; i++)
+        {
+            var l = new Ellipse
+            {
+                Width = 10,
+                Height = 10,
+                Fill = new SolidColorBrush(Colors.White),
+                Stroke = new SolidColorBrush(Color.FromArgb(255, 0, 120, 212)),
+                StrokeThickness = 1.6,
+                IsHitTestVisible = false,
+                Visibility = Visibility.Collapsed,
+            };
+            _shapeLineHandles[i] = l;
+            _canvas.Children.Add(l);
         }
 
         _canvas.Children.Add(_loupeLeft);
@@ -944,6 +1018,93 @@ public sealed class OverlayRenderer
             Canvas.SetLeft(_transformHandles[i], handles9[i].X - 4.0);
             Canvas.SetTop(_transformHandles[i], handles9[i].Y - 4.0);
             _transformHandles[i].Visibility = Visibility.Visible;
+        }
+    }
+
+    public void ClearShapeOverlay()
+    {
+        _shapeOutlineBack.Visibility = Visibility.Collapsed;
+        _shapeOutline.Visibility = Visibility.Collapsed;
+        _shapeBox.Visibility = Visibility.Collapsed;
+        for (int i = 0; i < 9; i++) _shapeScaleHandles[i].Visibility = Visibility.Collapsed;
+        for (int i = 0; i < 4; i++) _shapeCornerHandles[i].Visibility = Visibility.Collapsed;
+        for (int i = 0; i < 2; i++) _shapeLineHandles[i].Visibility = Visibility.Collapsed;
+    }
+
+    public void UpdateShapeOverlay(
+        IReadOnlyList<Point> outlinePoints,
+        bool outlineClosed,
+        Point[]? handles9,
+        Point[]? cornerHandles4,
+        Point[]? lineEndpoints2,
+        bool dashedOutline)
+    {
+        if (outlinePoints.Count >= 2)
+        {
+            _shapeOutlineBack.Data = BuildPolygonGeometry(outlinePoints, outlineClosed);
+            _shapeOutline.Data = BuildPolygonGeometry(outlinePoints, outlineClosed);
+            _shapeOutline.StrokeDashArray = dashedOutline ? [5.0, 4.0] : [];
+            _shapeOutlineBack.Visibility = Visibility.Visible;
+            _shapeOutline.Visibility = Visibility.Visible;
+        }
+        else
+        {
+            _shapeOutlineBack.Visibility = Visibility.Collapsed;
+            _shapeOutline.Visibility = Visibility.Collapsed;
+        }
+
+        if (handles9 != null && handles9.Length >= 9)
+        {
+            var quad = new PathFigure { StartPoint = handles9[0], IsClosed = true, IsFilled = false };
+            quad.Segments.Add(new LineSegment { Point = handles9[2] });
+            quad.Segments.Add(new LineSegment { Point = handles9[4] });
+            quad.Segments.Add(new LineSegment { Point = handles9[6] });
+
+            var stem = new PathFigure { StartPoint = handles9[1], IsClosed = false, IsFilled = false };
+            stem.Segments.Add(new LineSegment { Point = handles9[8] });
+
+            _shapeBox.Data = new PathGeometry { Figures = [quad, stem] };
+            _shapeBox.Visibility = Visibility.Visible;
+
+            for (int i = 0; i < 9; i++)
+            {
+                Canvas.SetLeft(_shapeScaleHandles[i], handles9[i].X - 4.0);
+                Canvas.SetTop(_shapeScaleHandles[i], handles9[i].Y - 4.0);
+                _shapeScaleHandles[i].Visibility = Visibility.Visible;
+            }
+        }
+        else
+        {
+            _shapeBox.Visibility = Visibility.Collapsed;
+            for (int i = 0; i < 9; i++) _shapeScaleHandles[i].Visibility = Visibility.Collapsed;
+        }
+
+        if (cornerHandles4 != null && cornerHandles4.Length == 4)
+        {
+            for (int i = 0; i < 4; i++)
+            {
+                Canvas.SetLeft(_shapeCornerHandles[i], cornerHandles4[i].X - 4.5);
+                Canvas.SetTop(_shapeCornerHandles[i], cornerHandles4[i].Y - 4.5);
+                _shapeCornerHandles[i].Visibility = Visibility.Visible;
+            }
+        }
+        else
+        {
+            for (int i = 0; i < 4; i++) _shapeCornerHandles[i].Visibility = Visibility.Collapsed;
+        }
+
+        if (lineEndpoints2 != null && lineEndpoints2.Length == 2)
+        {
+            for (int i = 0; i < 2; i++)
+            {
+                Canvas.SetLeft(_shapeLineHandles[i], lineEndpoints2[i].X - 5.0);
+                Canvas.SetTop(_shapeLineHandles[i], lineEndpoints2[i].Y - 5.0);
+                _shapeLineHandles[i].Visibility = Visibility.Visible;
+            }
+        }
+        else
+        {
+            for (int i = 0; i < 2; i++) _shapeLineHandles[i].Visibility = Visibility.Collapsed;
         }
     }
 

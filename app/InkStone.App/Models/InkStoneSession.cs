@@ -620,6 +620,48 @@ public sealed unsafe partial class InkStoneSession : IDisposable
             return _engine != 0 && InkStoneNative.inkstone_liquify_active(_engine) != 0;
     }
 
+    public InkStatus PreviewShape(in InkShapeParams paramsData)
+    {
+        lock (_sync)
+        {
+            if (_engine == 0) return InkStatus.ErrInvalidState;
+            return InkStoneNative.inkstone_shape_preview(_engine, in paramsData);
+        }
+    }
+
+    public InkStatus CommitShape(in InkShapeParams paramsData, out bool applied)
+    {
+        lock (_sync)
+        {
+            applied = false;
+            if (_engine == 0) return InkStatus.ErrInvalidState;
+            InkStatus st = InkStoneNative.inkstone_shape_commit(_engine, in paramsData, out byte raw);
+            applied = raw != 0;
+            DrainNotificationsLocked();
+            return st;
+        }
+    }
+
+    public void CancelShapePreview()
+    {
+        lock (_sync)
+        {
+            if (_engine == 0) return;
+            InkStoneNative.inkstone_shape_cancel(_engine);
+        }
+    }
+
+    public InkStatus ApplyShapeSelection(in InkShapeParams paramsData, InkMaskOp op)
+    {
+        lock (_sync)
+        {
+            if (_engine == 0) return InkStatus.ErrInvalidState;
+            InkStatus st = InkStoneNative.inkstone_shape_selection(_engine, in paramsData, op);
+            DrainNotificationsLocked();
+            return st;
+        }
+    }
+
     // Willow
     public InkStatus BeginWillow(float docX, float docY, float zoom, InkWillowMode mode, float opacity, bool pigment)
     {

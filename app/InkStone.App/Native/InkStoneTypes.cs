@@ -67,6 +67,45 @@ public enum InkTool : int
     Hand = 11,
     Zoom = 12,
     Liquify = 13,
+    Shape = 14,
+}
+
+public enum InkShapeKind : int
+{
+    Rectangle = 0,
+    RoundedRectangle = 1,
+    Ellipse = 2,
+    Triangle = 3,
+    Polygon = 4,
+    Line = 5,
+}
+
+public enum InkShapeMode : int
+{
+    ShapeLayer = 0,
+    Pixels = 1,
+    Selection = 2,
+}
+
+public enum InkShapeStrokeAlign : int
+{
+    Inside = 0,
+    Center = 1,
+    Outside = 2,
+}
+
+public enum InkShapeDashStyle : int
+{
+    Solid = 0,
+    Dashed = 1,
+    Dotted = 2,
+}
+
+public enum InkShapeLineCap : int
+{
+    Butt = 0,
+    Round = 1,
+    Square = 2,
 }
 
 public enum InkLiquifyMode : uint
@@ -440,6 +479,34 @@ public struct InkGradientStop
 {
     public float Position;
     public InkColor Color;
+}
+
+[StructLayout(LayoutKind.Sequential)]
+public unsafe struct InkShapeParams
+{
+    public InkShapeKind Kind;
+    public InkShapeMode Mode;
+    public float X;
+    public float Y;
+    public float Width;
+    public float Height;
+    public float Rotation;
+    public float CornerRadius;
+    public int PolygonSides;
+    public float StarRatio;
+    public InkColor FillColor;
+    public InkColor StrokeColor;
+    public float StrokeWidth;
+    public InkShapeStrokeAlign StrokeAlign;
+    public InkShapeDashStyle StrokeDash;
+    public InkShapeLineCap StrokeCap;
+    public float Opacity;
+    public byte FillEnabled;
+    public byte StrokeEnabled;
+    public byte Pigment;
+    public byte ArrowStart;
+    public byte ArrowEnd;
+    private fixed byte _pad[3];
 }
 
 [StructLayout(LayoutKind.Sequential)]

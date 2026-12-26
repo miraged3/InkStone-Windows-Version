@@ -13,6 +13,7 @@ pub mod gpu_backend;
 pub mod gradient;
 pub mod io_bridge;
 pub mod selection;
+pub mod shape;
 pub mod software_gpu;
 pub mod types;
 pub mod undo;
@@ -29,11 +30,13 @@ pub use gpu_backend::{GpuBackend, GpuFormat, PresentFrameDesc, SelectionOverlayD
 pub use gradient::{ColorGradient, GradientOperation, GradientPreset, GradientShape, GradientStop};
 pub use io_bridge::painting_to_io_document;
 pub use selection::{expand_mask, feather_mask, lasso_rasterize, wand_select, MaskArchiveInfo, PixelMask};
+pub use shape::{rasterize_shape_selection, rasterize_shape_tile, PreparedShape, ShapePreview};
 pub use software_gpu::SoftwareGpu;
 pub use types::{
     Affine2D, Blend, BrushFamily, BrushProfile, BrushSettings, BrushTipShape, CanvasColorSpace,
     CharcoalGrain, Dab, EraserSettings, EyedropperSampleSource, LayerInfo, LayerKind,
-    LayerMaskSource, MaskOp, PaintGpu, PointF, RectF, RegionGpu, Sample, TileKey, Tool,
+    LayerMaskSource, MaskOp, PaintGpu, PointF, RectF, RegionGpu, Sample, ShapeDashStyle,
+    ShapeKind, ShapeLineCap, ShapeMode, ShapeParams, ShapeStrokeAlign, TileKey, Tool,
     TransparentSlot, ViewGpu, Viewport, WandOptions, WarpGpu, WillowMode, MAX_CANVAS_SIDE,
     TILE_BYTES, TILE_SIDE, TILE_SIDE_U32,
 };

@@ -12,10 +12,11 @@ public interface IShortcutActionTarget
 {
     InkTool ActiveFillTool { get; }
 
-    // Tools (17)
+    // Tools (19)
     void SelectTool(InkTool tool);
     void ToggleWillowMode();
     void ToggleEyedropperSampleSource();
+    void CycleShapeKind();
 
     // Brush & Color (14)
     void AdjustBrushSizeBySteps(int steps);
@@ -103,7 +104,7 @@ public static class ShortcutActionRouter
 {
     private static readonly Dictionary<ShortcutAction, Action<IShortcutActionTarget, ShortcutStore>> Routes = new()
     {
-        // Tools (17)
+        // Tools (19)
         [ShortcutAction.ToolBrush] = (t, _) => t.SelectTool(InkTool.Brush),
         [ShortcutAction.ToolSmudge] = (t, _) => t.SelectTool(InkTool.Smudge),
         [ShortcutAction.ToolEraser] = (t, _) => t.SelectTool(InkTool.Eraser),
@@ -121,6 +122,8 @@ public static class ShortcutActionRouter
         [ShortcutAction.ToolTransform] = (t, _) => t.SelectTool(InkTool.Transform),
         [ShortcutAction.ToolHand] = (t, _) => t.SelectTool(InkTool.Hand),
         [ShortcutAction.ToolZoom] = (t, _) => t.SelectTool(InkTool.Zoom),
+        [ShortcutAction.ToolShape] = (t, _) => t.SelectTool(InkTool.Shape),
+        [ShortcutAction.ToolCycleShape] = (t, _) => t.CycleShapeKind(),
 
         // Brush & Color (14)
         [ShortcutAction.BrushSizeDecrease] = (t, _) => t.AdjustBrushSizeBySteps(-1),

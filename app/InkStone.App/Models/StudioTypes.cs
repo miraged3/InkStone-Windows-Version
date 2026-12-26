@@ -107,6 +107,7 @@ public static class StudioLabels
         InkTool.Transform => "自由变换",
         InkTool.Hand => "抓手",
         InkTool.Zoom => "缩放",
+        InkTool.Shape => "形状",
         _ => "画笔",
     };
 
@@ -126,7 +127,51 @@ public static class StudioLabels
         InkTool.Transform => "Ctrl+T",
         InkTool.Hand => "H",
         InkTool.Zoom => "Z",
+        InkTool.Shape => "U",
         _ => string.Empty,
+    };
+
+    public static string Title(this InkShapeKind kind) => kind switch
+    {
+        InkShapeKind.Rectangle => "矩形",
+        InkShapeKind.RoundedRectangle => "圆角矩形",
+        InkShapeKind.Ellipse => "椭圆",
+        InkShapeKind.Triangle => "三角形",
+        InkShapeKind.Polygon => "多边形",
+        InkShapeKind.Line => "直线",
+        _ => "矩形",
+    };
+
+    public static string Title(this InkShapeMode mode) => mode switch
+    {
+        InkShapeMode.ShapeLayer => "形状",
+        InkShapeMode.Pixels => "像素",
+        InkShapeMode.Selection => "选区",
+        _ => "形状",
+    };
+
+    public static string Title(this InkShapeStrokeAlign align) => align switch
+    {
+        InkShapeStrokeAlign.Inside => "内部",
+        InkShapeStrokeAlign.Center => "居中",
+        InkShapeStrokeAlign.Outside => "外部",
+        _ => "居中",
+    };
+
+    public static string Title(this InkShapeDashStyle dash) => dash switch
+    {
+        InkShapeDashStyle.Solid => "实线",
+        InkShapeDashStyle.Dashed => "虚线",
+        InkShapeDashStyle.Dotted => "点线",
+        _ => "实线",
+    };
+
+    public static string Title(this InkShapeLineCap cap) => cap switch
+    {
+        InkShapeLineCap.Butt => "平头",
+        InkShapeLineCap.Round => "圆头",
+        InkShapeLineCap.Square => "方头",
+        _ => "圆头",
     };
 
     public static string Title(this InkBrushTipShape shape) => shape switch

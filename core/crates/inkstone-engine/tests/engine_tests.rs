@@ -1757,3 +1757,115 @@ fn d3d12_willow_large_canvas_stylus_perf_and_parity() {
         "[4K 6000-pt 6-layer Willow D3D12] early_avg={early_avg:.2}ms late_avg={late_avg:.2}ms max={max_frame:.2}ms finish={finish_ms:.2}ms"
     );
 }
+
+#[test]
+fn shape_tool_layer_pixels_selection_preview_and_undo() {
+    use inkstone_engine::{GpuBackend, ShapeKind, ShapeMode, ShapeParams, Viewport};
+
+    let gpu = SoftwareGpu::new();
+    let mut eng = Engine::new_with_spec(gpu, 256, 256, 72, CanvasColorSpace::SRgb, false).unwrap();
+    eng.viewport = Viewport {
+        zoom: 1.0,
+        dpi_scale_x: 1.0,
+        dpi_scale_y: 1.0,
+        ..Viewport::default()
+    };
+    let initial_layers = eng.doc.layers.len();
+    let base_layer = eng.doc.active;
+
+    // 1. Live preview populates display_tiles cleanly and clears on cancel.
+    // (Note: SoftwareGpu::render_offscreen_rgba is a matte-only stub; check preview state directly.)
+    let rect = ShapeParams {
+        kind: ShapeKind::Rectangle,
+        mode: ShapeMode::ShapeLayer,
+        x: 40.0,
+        y: 40.0,
+        width: 100.0,
+        height: 80.0,
+        fill_enabled: true,
+        fill_color: InkColor::new(1.0, 0.0, 0.0),
+        fill_alpha: 1.0,
+        stroke_enabled: true,
+        stroke_color: InkColor::new(0.0, 0.0, 1.0),
+        stroke_alpha: 1.0,
+        stroke_width: 6.0,
+        ..Default::default()
+    };
+    eng.preview_shape(rect).unwrap();
+    assert!(eng.shape_preview.is_some());
+    eng.cancel_shape_preview();
+    assert!(eng.shape_preview.is_none());
+
+    // 2. ShapeLayer mode creates a named layer and single-step undo removes it completely.
+    assert!(eng.commit_shape(rect).unwrap());
+    assert_eq!(eng.doc.layers.len(), initial_layers + 1);
+    let shape_layer = eng.doc.active;
+    assert_ne!(shape_layer, base_layer);
+    assert!(eng.doc.layers[&shape_layer].info.name.starts_with("矩形"));
+    let tile = eng.doc.layers[&shape_layer]
+        .tiles
+        .get(&TileKey::new(0, 0))
+        .expect("shape tile should exist");
+    let center_px = eng.gpu.readback_pixel_rgba8(tile, 90, 80).unwrap();
+    assert!(center_px[0] > 200 && center_px[3] > 200, "center fill should be red, got {center_px:?}");
+    let edge_px = eng.gpu.readback_pixel_rgba8(tile, 40, 80).unwrap();
+    assert!(edge_px[2] > 200 && edge_px[3] > 200, "center stroke should be blue, got {edge_px:?}");
+
+    eng.undo().unwrap();
+    assert_eq!(eng.doc.layers.len(), initial_layers);
+    assert_eq!(eng.doc.active, base_layer);
+
+    // 3. Pixels mode respects selection and alpha_lock.
+    let sel_shape = ShapeParams {
+        kind: ShapeKind::Rectangle,
+        mode: ShapeMode::Selection,
+        x: 50.0,
+        y: 50.0,
+        width: 50.0,
+        height: 50.0,
+        ..Default::default()
+    };
+    assert!(eng.apply_shape_selection(sel_shape, MaskOp::Replace).unwrap());
+    assert!(eng.mask.is_some());
+
+    // Add to selection, then subtract.
+    let add_shape = ShapeParams { x: 120.0, ..sel_shape };
+    assert!(eng.apply_shape_selection(add_shape, MaskOp::Add).unwrap());
+    let sel_bytes_after_add = eng.mask.as_ref().unwrap().bytes_in(RectF::new(0.0, 0.0, 256.0, 256.0));
+    assert!(sel_bytes_after_add[75 * 256 + 75] > 200);
+    assert!(sel_bytes_after_add[75 * 256 + 145] > 200);
+    assert!(eng.apply_shape_selection(add_shape, MaskOp::Subtract).unwrap());
+    let sel_bytes_after_sub = eng.mask.as_ref().unwrap().bytes_in(RectF::new(0.0, 0.0, 256.0, 256.0));
+    assert_eq!(sel_bytes_after_sub[75 * 256 + 145], 0);
+
+    // Paint shape onto active base_layer clipped by selection.
+    let pix_shape = ShapeParams {
+        mode: ShapeMode::Pixels,
+        x: 0.0,
+        y: 0.0,
+        width: 200.0,
+        height: 200.0,
+        stroke_enabled: false,
+        fill_enabled: true,
+        fill_color: InkColor::new(0.0, 1.0, 0.0),
+        fill_alpha: 1.0,
+        ..Default::default()
+    };
+    assert!(eng.commit_shape(pix_shape).unwrap());
+    let base_tile = eng.doc.layers[&base_layer].tiles.get(&TileKey::new(0, 0)).unwrap();
+    let in_sel = eng.gpu.readback_pixel_rgba8(base_tile, 75, 75).unwrap();
+    let out_sel = eng.gpu.readback_pixel_rgba8(base_tile, 20, 20).unwrap();
+    assert!(in_sel[1] > 200 && in_sel[3] > 200, "inside selection must be green, got {in_sel:?}");
+    assert_eq!(out_sel[3], 0, "outside selection must remain transparent, got {out_sel:?}");
+
+    // With alpha_lock on, pixels outside existing alpha remain transparent.
+    eng.set_selection(None, MaskOp::Replace, None).unwrap();
+    eng.doc.layers.get_mut(&base_layer).unwrap().info.alpha_lock = true;
+    assert!(eng.commit_shape(ShapeParams {
+        fill_color: InkColor::new(0.0, 0.0, 1.0),
+        ..pix_shape
+    }).unwrap());
+    let locked_tile = eng.doc.layers[&base_layer].tiles.get(&TileKey::new(0, 0)).unwrap();
+    let outside_alpha = eng.gpu.readback_pixel_rgba8(locked_tile, 20, 20).unwrap();
+    assert_eq!(outside_alpha[3], 0, "alpha_lock must prevent painting empty pixels");
+}

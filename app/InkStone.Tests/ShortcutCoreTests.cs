@@ -45,14 +45,14 @@ public sealed class ShortcutCoreTests
         using var doc = JsonDocument.Parse(File.ReadAllText(ResolveFixturePath()));
         var root = doc.RootElement;
 
-        Assert.AreEqual(88, ShortcutActionMetadata.AllActions.Length, "Total ShortcutAction count must be 88.");
+        Assert.AreEqual(90, ShortcutActionMetadata.AllActions.Length, "Total ShortcutAction count must be 90.");
         Assert.AreEqual(8, ShortcutActionMetadata.AllCategories.Length, "Total ShortcutCategory count must be 8.");
         Assert.AreEqual(4, ShortcutActionMetadata.AllPresets.Length, "Total ShortcutPresetId count must be 4.");
 
-        // Verify exact category counts (17/14/5/10/17/9/11/5) against fixture.
+        // Verify exact category counts (19/14/5/10/17/9/11/5) against fixture.
         var expectedCategoryCounts = new Dictionary<ShortcutCategory, int>
         {
-            [ShortcutCategory.Tools] = 17,
+            [ShortcutCategory.Tools] = 19,
             [ShortcutCategory.BrushAndColor] = 14,
             [ShortcutCategory.CanvasGestures] = 5,
             [ShortcutCategory.View] = 10,
@@ -94,9 +94,9 @@ public sealed class ShortcutCoreTests
             Assert.IsFalse(string.IsNullOrWhiteSpace(action.Glyph()), $"Empty Glyph for {wireId}");
         }
 
-        Assert.AreEqual(88, seen.Count);
+        Assert.AreEqual(90, seen.Count);
         Assert.AreEqual(12, repeatableCount, "Repeat whitelist must contain exactly 12 actions.");
-        Assert.AreEqual(83, CanvasKeyboardDispatcher.GetAllNonGestureActions().Length, "Non-gesture route count must be 83.");
+        Assert.AreEqual(85, CanvasKeyboardDispatcher.GetAllNonGestureActions().Length, "Non-gesture route count must be 85.");
     }
 
     [TestMethod]
@@ -479,7 +479,7 @@ public sealed class ShortcutCoreTests
 
         // FIX-5(a): ToolBucket recalls lastFillTool when ToolGradient is unbound, pins to Bucket when bound.
         Assert.AreEqual(InkTool.Gradient, store.ResolveToolBucketTarget(InkTool.Gradient));
-        store.Assign(ShortcutBinding.FromKey(WinScanCodeMap.U), ShortcutAction.ToolGradient);
+        store.Assign(ShortcutBinding.FromKey(WinScanCodeMap.Y), ShortcutAction.ToolGradient);
         Assert.AreEqual(InkTool.Bucket, store.ResolveToolBucketTarget(InkTool.Gradient));
         store.Reset(ShortcutAction.ToolGradient);
 
@@ -822,7 +822,7 @@ public sealed class ShortcutCoreTests
 
         // Audit #40: WindowTitle is always static "键盘快捷键".
         Assert.AreEqual("键盘快捷键", vm.WindowTitle);
-        Assert.AreEqual(88, vm.VisibleActions.Count);
+        Assert.AreEqual(90, vm.VisibleActions.Count);
 
         // Audit #33-1 / C12: Repeated search rebuilds (25x) must allow old row ViewModels to be GC'd!
         static List<WeakReference> CaptureRowsAndRebuild(ShortcutManagerViewModel model)
@@ -851,7 +851,7 @@ public sealed class ShortcutCoreTests
 
         // Regression #33-7: Clearing search restores full list & filter.
         Assert.AreEqual(ShortcutFilter.All, vm.SelectedFilter);
-        Assert.AreEqual(88, vm.VisibleActions.Count);
+        Assert.AreEqual(90, vm.VisibleActions.Count);
 
         // Idempotent recording teardown + single-recorder invariant.
         vm.BeginRecording(ShortcutAction.ToolBrush);
@@ -917,8 +917,8 @@ public sealed class ShortcutCoreTests
         var dispatcher = new CanvasKeyboardDispatcher(store);
         var nonGestures = CanvasKeyboardDispatcher.GetAllNonGestureActions();
 
-        Assert.AreEqual(83, nonGestures.Length);
-        Assert.AreEqual(83, ShortcutActionRouter.RoutedActions.Count);
+        Assert.AreEqual(85, nonGestures.Length);
+        Assert.AreEqual(85, ShortcutActionRouter.RoutedActions.Count);
 
         var target = new RecordingShortcutTarget();
         foreach (var action in nonGestures)
@@ -1201,6 +1201,7 @@ public sealed class ShortcutCoreTests
         public void SelectTool(InkTool tool) => Calls.Add($"SelectTool:{tool}");
         public void ToggleWillowMode() => Calls.Add("ToggleWillowMode");
         public void ToggleEyedropperSampleSource() => Calls.Add("ToggleEyedropperSampleSource");
+        public void CycleShapeKind() => Calls.Add("CycleShapeKind");
         public void AdjustBrushSizeBySteps(int steps) => Calls.Add($"AdjustBrushSizeBySteps:{steps}");
         public void AdjustHardnessByDelta(float delta) => Calls.Add($"AdjustHardnessByDelta:{delta:0.##}");
         public void ToggleTransparentForeground() => Calls.Add("ToggleTransparentForeground");

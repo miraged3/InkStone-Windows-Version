@@ -92,6 +92,7 @@ public sealed partial class MainWindow : IShortcutActionTarget
             new(MenuToolWillow, ShortcutAction.ToolWillow),
             new(MenuToolBucket, ShortcutAction.ToolBucket),
             new(MenuToolGradient, ShortcutAction.ToolGradient),
+            new(MenuToolShape, ShortcutAction.ToolShape),
             new(MenuToolPicker, ShortcutAction.ToolPicker),
             new(MenuToolLasso, ShortcutAction.ToolLasso),
             new(MenuToolWand, ShortcutAction.ToolWand),
@@ -522,7 +523,7 @@ public sealed partial class MainWindow : IShortcutActionTarget
             mods,
             isRepeat,
             ViewModel.ActiveTool,
-            ViewModel.HasFloatingTransform,
+            ViewModel.HasFloatingTransform || Studio.CanvasControl.HasActiveShapeDraft,
             canvasOnly: false);
 
         switch (dispatch.Kind)
@@ -537,7 +538,10 @@ public sealed partial class MainWindow : IShortcutActionTarget
                 break;
 
             case CanvasKeyDispatchKind.ConfirmTransform:
-                ViewModel.ApplyTransform();
+                if (Studio.CanvasControl.HasActiveShapeDraft)
+                    Studio.CanvasControl.CommitShapeDraft();
+                else
+                    ViewModel.ApplyTransform();
                 args.Handled = true;
                 break;
 
@@ -787,6 +791,7 @@ public sealed partial class MainWindow : IShortcutActionTarget
     void IShortcutActionTarget.SelectTool(InkTool tool) => ViewModel.SelectTool(tool);
     void IShortcutActionTarget.ToggleWillowMode() => ViewModel.ToggleWillowMode();
     void IShortcutActionTarget.ToggleEyedropperSampleSource() { ViewModel.ToggleEyedropperSampleSource(); SyncMenuToggleStates(); }
+    void IShortcutActionTarget.CycleShapeKind() => ViewModel.CycleShapeKind();
 
     void IShortcutActionTarget.AdjustBrushSizeBySteps(int steps) => ViewModel.AdjustBrushSizeBySteps(steps);
     void IShortcutActionTarget.AdjustHardnessByDelta(float delta) => ViewModel.AdjustHardnessByDelta(delta);

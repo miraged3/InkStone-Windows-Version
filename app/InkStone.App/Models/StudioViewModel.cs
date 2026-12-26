@@ -604,6 +604,10 @@ public sealed partial class StudioViewModel : ObservableObject, IDisposable
         {
             Session.ApplyTransform();
         }
+        if (HasActiveShapeDraft && tool != InkTool.Shape)
+        {
+            CommitActiveShapeDraft();
+        }
 
         StashActiveBrush();
 
@@ -760,6 +764,9 @@ public sealed partial class StudioViewModel : ObservableObject, IDisposable
                 break;
             case InkTool.Gradient:
                 GradientOpacity = clamped;
+                break;
+            case InkTool.Shape:
+                SetShapeOpacity(clamped);
                 break;
             default:
                 BrushOpacity = clamped;
@@ -1119,6 +1126,7 @@ public sealed partial class StudioViewModel : ObservableObject, IDisposable
     // ── Layer & Mask Commands ────────────────────────────────────────────────
     public void SetActiveLayer(Guid id, bool editMask = false)
     {
+        if (HasActiveShapeDraft) CommitActiveShapeDraft();
         Session.SetActiveLayer(id, editMask);
         SyncFromEngine();
         NotifyCanvasRedraw();
@@ -1160,7 +1168,18 @@ public sealed partial class StudioViewModel : ObservableObject, IDisposable
     public void SelectLayerMask(Guid id, InkMaskOp op = InkMaskOp.Replace) { Session.SelectFromLayerMask(id, op); SyncFromEngine(); NotifyCanvasRedraw(); }
 
     // ── Edit, Selection & Transform Commands ─────────────────────────────────
-    [RelayCommand] public void Undo() { Session.Undo(); SyncFromEngine(); NotifyCanvasRedraw(); }
+    [RelayCommand]
+    public void Undo()
+    {
+        if (HasActiveShapeDraft)
+        {
+            CancelActiveShapeDraft();
+            return;
+        }
+        Session.Undo();
+        SyncFromEngine();
+        NotifyCanvasRedraw();
+    }
     [RelayCommand] public void Redo() { Session.Redo(); SyncFromEngine(); NotifyCanvasRedraw(); }
     [RelayCommand] public void SelectAll() { Session.SelectAll(); SyncFromEngine(); NotifyCanvasRedraw(); }
     [RelayCommand] public void ClearSelection() { Session.ClearSelection(); SyncFromEngine(); NotifyCanvasRedraw(); }
@@ -1329,6 +1348,10 @@ public sealed partial class StudioViewModel : ObservableObject, IDisposable
     public async Task ToggleGalleryAsync()
     {
         if (GalleryOperationPending) return;
+        if (!IsGalleryVisible && HasActiveShapeDraft)
+        {
+            CommitActiveShapeDraft();
+        }
         if (!IsGalleryVisible)
         {
             if (!await SaveDocumentSilentAsync()) return;
@@ -1347,6 +1370,7 @@ public sealed partial class StudioViewModel : ObservableObject, IDisposable
 
     public async Task<bool> SaveDocumentAsync()
     {
+        if (HasActiveShapeDraft) CommitActiveShapeDraft();
         bool untitled = ActiveProjectId == null && string.IsNullOrEmpty(ActiveFilePath);
         bool saved = await SaveCurrentDocumentAsync();
         if (saved)
@@ -1373,6 +1397,7 @@ public sealed partial class StudioViewModel : ObservableObject, IDisposable
 
     public bool SaveDocumentSilent()
     {
+        if (HasActiveShapeDraft) CommitActiveShapeDraft();
         // Keep navigation/close from rebinding the pending recovery to another document.
         if (Session.IsRecovering) return false;
         if (IsSavingDocument) return false;

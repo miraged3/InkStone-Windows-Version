@@ -1185,6 +1185,84 @@ pub unsafe extern "C" fn inkstone_willow_cancel(engine: *mut InkEngine) -> InkSt
 }
 
 // ============================================================================
+// 7b. Parametric Shape Tool (PS Live Shapes)
+// ============================================================================
+
+#[no_mangle]
+pub unsafe extern "C" fn inkstone_shape_preview(
+    engine: *mut InkEngine,
+    params: *const InkShapeParams,
+) -> InkStatus {
+    ffi_guard(|| {
+        if engine.is_null() {
+            return Err(InkError::NullPointer("engine".into()));
+        }
+        if params.is_null() {
+            return Err(InkError::NullPointer("params".into()));
+        }
+        let shape = inkstone_engine::ShapeParams::try_from(*params)?;
+        (*engine).inner.lock().preview_shape(shape)
+    })
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn inkstone_shape_commit(
+    engine: *mut InkEngine,
+    params: *const InkShapeParams,
+    out_applied_or_null: *mut InkBool,
+) -> InkStatus {
+    ffi_guard(|| {
+        if !out_applied_or_null.is_null() {
+            *out_applied_or_null = INK_FALSE;
+        }
+        if engine.is_null() {
+            return Err(InkError::NullPointer("engine".into()));
+        }
+        if params.is_null() {
+            return Err(InkError::NullPointer("params".into()));
+        }
+        let shape = inkstone_engine::ShapeParams::try_from(*params)?;
+        let applied = (*engine).inner.lock().commit_shape(shape)?;
+        if !out_applied_or_null.is_null() {
+            *out_applied_or_null = u8::from(applied);
+        }
+        Ok(())
+    })
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn inkstone_shape_cancel(engine: *mut InkEngine) -> InkStatus {
+    ffi_guard(|| {
+        if engine.is_null() {
+            return Err(InkError::NullPointer("engine".into()));
+        }
+        (*engine).inner.lock().cancel_shape_preview();
+        Ok(())
+    })
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn inkstone_shape_selection(
+    engine: *mut InkEngine,
+    params: *const InkShapeParams,
+    op: InkMaskOp,
+) -> InkStatus {
+    ffi_guard(|| {
+        if engine.is_null() {
+            return Err(InkError::NullPointer("engine".into()));
+        }
+        if params.is_null() {
+            return Err(InkError::NullPointer("params".into()));
+        }
+        let shape = inkstone_engine::ShapeParams::try_from(*params)?;
+        let mask_op = MaskOp::from_i32(op)
+            .ok_or_else(|| InkError::InvalidArg(format!("无效选区操作: {op}")))?;
+        let _ = (*engine).inner.lock().apply_shape_selection(shape, mask_op)?;
+        Ok(())
+    })
+}
+
+// ============================================================================
 // 8. Bucket Flood Fill & Gradient
 // ============================================================================
 

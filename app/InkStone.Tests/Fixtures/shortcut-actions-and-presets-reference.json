@@ -4,9 +4,9 @@
   "sourceReference": "Sources/Shortcuts.swift (macOS v1.2.0)",
   "platformWarning": "⚠️ 本文件完整导出 macOS v1.2.0 的 88 项动作 ID、分类、搜索别名与 4 套 macOS 预设作为跨平台核心语义基线。Windows 端严禁直接照搬 macOS CGKeyCode、⌘/⌥/⌃ 修饰键顺序或 macOS 专属手势默认值；请结合 windowsAdaptationNote 与 specs/02-shortcut-manager-and-brush-resize.md 第二部分独立完成 Windows 原生键位与手势设计。",
   "counts": {
-    "totalActions": 88,
+    "totalActions": 90,
     "categories": 8,
-    "defaultBoundActions": 63,
+    "defaultBoundActions": 65,
     "defaultUnboundActions": 25,
     "presets": 4
   },
@@ -15,7 +15,7 @@
       "id": "tools",
       "title": "工具",
       "subtitle": "画笔、橡皮、选区、填充与吸管等单键工具切换",
-      "actionCount": 17
+      "actionCount": 19
     },
     {
       "id": "brushAndColor",
@@ -824,6 +824,100 @@
         "isMenuAccelerator": false
       },
       "windowsAdaptationNote": "弹簧工具（Spring-Loaded Tool）：短按切换缩放工具，按住拖动临时平滑缩放并回弹原工具；仅当绑定为无修饰键单键时启用弹簧行为。Windows 需注意 Alt+左键点击缩小与菜单助记符抑制。"
+    },
+    {
+      "id": "toolShape",
+      "category": "tools",
+      "kind": "tool",
+      "gestureVerb": null,
+      "repeatable": false,
+      "title": "形状工具",
+      "subtitle": null,
+      "searchAliases": "shape rect ellipse triangle polygon line xingzhuang juxing tuoyuan",
+      "macosDefault": {
+        "type": "key",
+        "key": "u",
+        "macosKeyCode": 32,
+        "modifiers": [],
+        "display": "U",
+        "isMenuAccelerator": false
+      },
+      "macosLeftHanded": {
+        "type": "key",
+        "key": "t",
+        "macosKeyCode": 17,
+        "modifiers": [],
+        "display": "T",
+        "isMenuAccelerator": false
+      },
+      "macosCsp": {
+        "type": "key",
+        "key": "u",
+        "macosKeyCode": 32,
+        "modifiers": [],
+        "display": "U",
+        "isMenuAccelerator": false
+      },
+      "macosPhotoshop": {
+        "type": "key",
+        "key": "u",
+        "macosKeyCode": 32,
+        "modifiers": [],
+        "display": "U",
+        "isMenuAccelerator": false
+      },
+      "windowsAdaptationNote": "复刻 Photoshop 形状工具（矩形、圆角矩形、椭圆、三角形、多边形/星形、直线）。默认绑定 U，左手方案绑定 T。"
+    },
+    {
+      "id": "toolCycleShape",
+      "category": "tools",
+      "kind": "command",
+      "gestureVerb": null,
+      "repeatable": false,
+      "title": "切换形状子工具",
+      "subtitle": null,
+      "searchAliases": "cycle switch shape tool qiehuan xingzhuang",
+      "macosDefault": {
+        "type": "key",
+        "key": "u",
+        "macosKeyCode": 32,
+        "modifiers": [
+          "shift"
+        ],
+        "display": "Shift+U",
+        "isMenuAccelerator": false
+      },
+      "macosLeftHanded": {
+        "type": "key",
+        "key": "t",
+        "macosKeyCode": 17,
+        "modifiers": [
+          "shift"
+        ],
+        "display": "Shift+T",
+        "isMenuAccelerator": false
+      },
+      "macosCsp": {
+        "type": "key",
+        "key": "u",
+        "macosKeyCode": 32,
+        "modifiers": [
+          "shift"
+        ],
+        "display": "Shift+U",
+        "isMenuAccelerator": false
+      },
+      "macosPhotoshop": {
+        "type": "key",
+        "key": "u",
+        "macosKeyCode": 32,
+        "modifiers": [
+          "shift"
+        ],
+        "display": "Shift+U",
+        "isMenuAccelerator": false
+      },
+      "windowsAdaptationNote": "循环切换矩形/圆角矩形/椭圆/三角形/多边形/直线。"
     },
     {
       "id": "brushSizeDecrease",

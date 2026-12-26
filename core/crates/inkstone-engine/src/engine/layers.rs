@@ -48,6 +48,7 @@ impl<G: GpuBackend> Engine<G> {
             return Ok(());
         }
         self.cancel_willow();
+        self.cancel_shape_preview();
         self.preview_blend(None, None);
         if self.floating.is_some() {
             self.apply_transform()?;

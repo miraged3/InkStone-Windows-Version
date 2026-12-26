@@ -39,6 +39,8 @@ public sealed partial class CanvasControl : UserControl
         Wand,
         ResizeBrush,
         ResizeReleased,
+        ShapeCreate,
+        ShapeEdit,
     }
 
     private static readonly Lazy<InputCursor?> TransparentPenCursor = new(TransparentCursor.TryCreate);
@@ -233,11 +235,13 @@ public sealed partial class CanvasControl : UserControl
         _viewModel.StateSynced += OnViewModelStateSynced;
         _viewModel.CursorOverlayInvalidated += OnCursorOverlayInvalidated;
         _viewModel.InteractiveTipResized += OnCursorOverlayInvalidated;
+        HookShapeEvents(_viewModel);
     }
 
     private void UnhookViewModel()
     {
         if (_viewModel == null) return;
+        UnhookShapeEvents(_viewModel);
         _viewModel.Session.DeviceLost -= OnDeviceLost;
         _viewModel.DeviceRestored -= OnDeviceRestored;
         _viewModel.CanvasRedrawRequested -= OnCanvasRedrawRequested;
@@ -695,6 +699,7 @@ public sealed partial class CanvasControl : UserControl
         viewModel.Session.SetViewport(in vp);
         viewModel.UpdateViewportMetrics(PixelZoom, ScreenRotation, _flippedH, _flippedV);
         RefreshTransformOverlay();
+        RefreshShapeOverlay();
         RefreshCursorOverlay();
     }
 
@@ -810,6 +815,12 @@ public sealed partial class CanvasControl : UserControl
         if (tool == InkTool.Liquify)
         {
             StartLiquify(e);
+            return;
+        }
+
+        if (tool == InkTool.Shape)
+        {
+            BeginShapePointerPressed(e, pt, doc, view, effectiveMods);
             return;
         }
 
@@ -1047,6 +1058,14 @@ public sealed partial class CanvasControl : UserControl
             case GestureState.ResizeReleased:
                 // Anti-paint guard after Esc cancellation: ignore movement until pointer lift.
                 break;
+
+            case GestureState.ShapeCreate:
+                UpdateShapeCreateGesture(view, ViewToDoc(view), e.Modifiers.HasFlag(VirtualKeyModifiers.Shift), e.Modifiers.HasFlag(VirtualKeyModifiers.Menu));
+                break;
+
+            case GestureState.ShapeEdit:
+                UpdateShapeEditGesture(view, ViewToDoc(view), e.Modifiers.HasFlag(VirtualKeyModifiers.Shift), e.Modifiers.HasFlag(VirtualKeyModifiers.Menu));
+                break;
         }
         e.MarkHandled();
     }
@@ -1147,6 +1166,14 @@ public sealed partial class CanvasControl : UserControl
 
             case GestureState.ResizeReleased:
                 FinishResizeReleasedGesture();
+                break;
+
+            case GestureState.ShapeCreate:
+                FinishShapeCreateGesture(doc, e);
+                break;
+
+            case GestureState.ShapeEdit:
+                FinishShapeEditGesture();
                 break;
         }
 
@@ -1405,6 +1432,8 @@ public sealed partial class CanvasControl : UserControl
                 RequestFrame();
             }
             else if (_gesture == GestureState.Rotate) SetScreenRotation(_rotateStartScreen);
+            else if (_gesture == GestureState.ShapeCreate) CancelShapeDraft();
+            else if (_gesture == GestureState.ShapeEdit) CancelShapeEditInProgress();
         }
         _gesture = GestureState.Idle;
         _activePointerId = null;
@@ -1446,6 +1475,11 @@ public sealed partial class CanvasControl : UserControl
             CancelActiveGesture();
             return true;
         }
+        if (HasActiveShapeDraft)
+        {
+            CancelShapeDraft();
+            return true;
+        }
         if (_viewModel == null) return false;
         if (_viewModel.HasFloatingTransform)
         {
@@ -1462,6 +1496,7 @@ public sealed partial class CanvasControl : UserControl
 
     public bool HandleArrowNudge(VirtualKey key, bool shift)
     {
+        if (HandleShapeArrowNudge(key, shift)) return true;
         if (_viewModel == null || _viewModel.ActiveTool is not (InkTool.Move or InkTool.Transform)) return false;
         if (!_viewModel.HasFloatingTransform)
         {

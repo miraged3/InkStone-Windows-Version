@@ -255,6 +255,7 @@
                         <MenuFlyoutItem x:Name="MenuToolWillow" Text="柳叶笔" Tag="Willow" Click="MenuTool_Click" />
                         <MenuFlyoutItem x:Name="MenuToolBucket" Text="油漆桶" Tag="Bucket" Click="MenuTool_Click" />
                         <MenuFlyoutItem x:Name="MenuToolGradient" Text="渐变" Tag="Gradient" Click="MenuTool_Click" />
+                        <MenuFlyoutItem x:Name="MenuToolShape" Text="形状工具" Tag="Shape" Click="MenuTool_Click" />
                         <MenuFlyoutItem x:Name="MenuToolPicker" Text="吸管" Tag="Picker" Click="MenuTool_Click" />
                         <MenuFlyoutItem x:Name="MenuToolLasso" Text="套索" Tag="Lasso" Click="MenuTool_Click" />
                         <MenuFlyoutItem x:Name="MenuToolWand" Text="魔棒" Tag="Wand" Click="MenuTool_Click" />

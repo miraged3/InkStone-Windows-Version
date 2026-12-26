@@ -23,6 +23,9 @@ public sealed partial class BottomBar : UserControl
     private bool _builtSmudgeDrag;
     private bool _builtSelectionCmds;
     private bool _builtCompact;
+    private InkShapeKind _builtShapeKind;
+    private InkShapeMode _builtShapeMode;
+    private bool _builtShapeHasDraft;
     private bool _updatingValues;
     private readonly List<Action> _valueSyncActions = [];
     private readonly List<Action> _tooltipSyncActions = [];
@@ -83,6 +86,7 @@ public sealed partial class BottomBar : UserControl
         _viewModel.InteractiveTipResized += OnInteractiveTipResized;
         _viewModel.ShortcutsDisplayChanged -= OnShortcutsDisplayChanged;
         _viewModel.ShortcutsDisplayChanged += OnShortcutsDisplayChanged;
+        _viewModel.ShapeOptionsChanged += OnShapeOptionsChanged;
     }
 
     private void UnsubscribeViewModel()
@@ -91,6 +95,13 @@ public sealed partial class BottomBar : UserControl
         _viewModel.StateSynced -= OnViewModelStateSynced;
         _viewModel.InteractiveTipResized -= OnInteractiveTipResized;
         _viewModel.ShortcutsDisplayChanged -= OnShortcutsDisplayChanged;
+        _viewModel.ShapeOptionsChanged -= OnShapeOptionsChanged;
+    }
+
+    private void OnShapeOptionsChanged()
+    {
+        if (DispatcherQueue.HasThreadAccess) SyncValuesOnly();
+        else DispatcherQueue.TryEnqueue(SyncValuesOnly);
     }
 
     private void OnViewModelStateSynced()
@@ -118,13 +129,20 @@ public sealed partial class BottomBar : UserControl
         bool showsSmudgeDrag = _viewModel.ActiveTool == InkTool.Smudge && !_viewModel.SmudgeAxisLock;
         bool showsSelCmds = _viewModel.ActiveTool.HasSelectionCommands() && _viewModel.HasSelection;
         bool compact = _compact;
+        var shapeKind = _viewModel.ActiveShapeKind;
+        var shapeMode = _viewModel.ShapeMode;
+        bool shapeHasDraft = _viewModel.HasActiveShapeDraft;
 
-        if (_builtTool != _viewModel.ActiveTool || _builtSmudgeDrag != showsSmudgeDrag || _builtSelectionCmds != showsSelCmds || _builtCompact != compact)
+        if (_builtTool != _viewModel.ActiveTool || _builtSmudgeDrag != showsSmudgeDrag || _builtSelectionCmds != showsSelCmds || _builtCompact != compact ||
+            (_viewModel.ActiveTool == InkTool.Shape && (_builtShapeKind != shapeKind || _builtShapeMode != shapeMode || _builtShapeHasDraft != shapeHasDraft)))
         {
             _builtTool = _viewModel.ActiveTool;
             _builtSmudgeDrag = showsSmudgeDrag;
             _builtSelectionCmds = showsSelCmds;
             _builtCompact = compact;
+            _builtShapeKind = shapeKind;
+            _builtShapeMode = shapeMode;
+            _builtShapeHasDraft = shapeHasDraft;
             RebuildToolOptions();
         }
 
@@ -186,6 +204,10 @@ public sealed partial class BottomBar : UserControl
         {
             case InkTool.Liquify:
                 AddLiquifyOptions(vm, compact);
+                break;
+
+            case InkTool.Shape:
+                AddShapeOptions(vm, compact);
                 break;
 
             case InkTool.Brush:
@@ -645,6 +667,371 @@ public sealed partial class BottomBar : UserControl
             slider.Value = Math.Log(vm.LiquifyDiameter / min) / Math.Log(max / min);
             diameter.Value = vm.LiquifyDiameter;
         });
+    }
+
+    private void AddShapeOptions(StudioViewModel vm, bool compact)
+    {
+        // 1. Shape Kind dropdown
+        var kindFlyout = new MenuFlyout();
+        InkShapeKind[] kinds = [InkShapeKind.Rectangle, InkShapeKind.RoundedRectangle, InkShapeKind.Ellipse, InkShapeKind.Triangle, InkShapeKind.Polygon, InkShapeKind.Line];
+        foreach (var k in kinds)
+        {
+            var captured = k;
+            var mi = new RadioMenuFlyoutItem { Text = k.Title(), GroupName = "ShapeKinds", IsChecked = vm.ActiveShapeKind == k };
+            mi.Click += (_, _) => { vm.SelectShapeKind(captured); vm.RequestFocusCanvas(); };
+            kindFlyout.Items.Add(mi);
+        }
+        var kindBtn = new DropDownButton
+        {
+            Content = vm.ActiveShapeKind.Title(),
+            Flyout = kindFlyout,
+            Height = 28,
+            Padding = new Thickness(8, 0, 6, 0),
+            VerticalAlignment = VerticalAlignment.Center,
+        };
+        RegisterDynamicTooltip(kindBtn, () => ColorSwatch.FormatDynamicTooltipWithParens(vm, "切换形状子工具", ShortcutAction.ToolCycleShape));
+        OptionsPanel.Children.Add(kindBtn);
+
+        // 2. Mode dropdown (Shape Layer / Pixels / Selection)
+        var modeFlyout = new MenuFlyout();
+        (InkShapeMode Mode, string Label)[] modeItems =
+        [
+            (InkShapeMode.ShapeLayer, "形状（自动新建图层）"),
+            (InkShapeMode.Pixels, "像素（绘制到当前图层）"),
+            (InkShapeMode.Selection, "选区（生成选区）"),
+        ];
+        foreach (var (m, label) in modeItems)
+        {
+            var captured = m;
+            var mi = new RadioMenuFlyoutItem { Text = label, GroupName = "ShapeModes", IsChecked = vm.ShapeMode == m };
+            mi.Click += (_, _) => { vm.SetShapeMode(captured); vm.RequestFocusCanvas(); };
+            modeFlyout.Items.Add(mi);
+        }
+        var modeBtn = new DropDownButton
+        {
+            Content = vm.ShapeMode.Title(),
+            Flyout = modeFlyout,
+            Height = 28,
+            Padding = new Thickness(8, 0, 6, 0),
+            VerticalAlignment = VerticalAlignment.Center,
+        };
+        ToolTipService.SetToolTip(modeBtn, "工作模式：形状图层 / 像素 / 选区");
+        OptionsPanel.Children.Add(modeBtn);
+
+        bool isLine = vm.ActiveShapeKind == InkShapeKind.Line;
+        bool isSelection = vm.ShapeMode == InkShapeMode.Selection;
+
+        // 3. Fill & Stroke controls (hidden in Selection mode)
+        if (!isSelection)
+        {
+            AddDivider();
+
+            if (!isLine)
+            {
+                OptionsPanel.Children.Add(CreateShapeColorPickerButton(
+                    vm, "填充", isStroke: false,
+                    () => vm.ShapeFillEnabled,
+                    () => vm.ShapeFillColor,
+                    () => vm.ShapeFillFollowsForeground,
+                    enabled => vm.SetShapeFillEnabled(enabled),
+                    follow => vm.SetShapeFillFollowsForeground(follow),
+                    c => vm.SetShapeCustomFillColor(c)));
+            }
+
+            OptionsPanel.Children.Add(CreateShapeColorPickerButton(
+                vm, "描边", isStroke: true,
+                () => vm.ShapeStrokeEnabled || isLine,
+                () => vm.ShapeStrokeColor,
+                () => false,
+                enabled => vm.SetShapeStrokeEnabled(enabled),
+                _ => { },
+                c => vm.SetShapeStrokeColor(c)));
+
+            var strokeW = new NumberBox
+            {
+                Minimum = 0.5,
+                Maximum = 200,
+                Width = 66,
+                SmallChange = 1,
+                LargeChange = 5,
+                SpinButtonPlacementMode = NumberBoxSpinButtonPlacementMode.Hidden,
+                VerticalAlignment = VerticalAlignment.Center,
+            };
+            ToolTipService.SetToolTip(strokeW, "描边宽度 (px)");
+            strokeW.ValueChanged += (_, args) =>
+            {
+                if (_updatingValues || !double.IsFinite(args.NewValue)) return;
+                vm.SetShapeStrokeWidth((float)args.NewValue);
+            };
+            _valueSyncActions.Add(() => strokeW.Value = Math.Round(vm.ShapeStrokeWidth, 1));
+            OptionsPanel.Children.Add(strokeW);
+            OptionsPanel.Children.Add(new TextBlock { Text = "px", FontSize = 11, VerticalAlignment = VerticalAlignment.Center, Foreground = ThemeResourceHelper.GetBrush(this, "InspectorSecondaryTextBrush") });
+
+            // Stroke style flyout (Dash / Align / Cap)
+            var styleStack = new StackPanel { Spacing = 8, Padding = new Thickness(4) };
+            var dashRow = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 4 };
+            dashRow.Children.Add(new TextBlock { Text = "线型", Width = 32, VerticalAlignment = VerticalAlignment.Center, FontSize = 12 });
+            foreach (var d in new[] { InkShapeDashStyle.Solid, InkShapeDashStyle.Dashed, InkShapeDashStyle.Dotted })
+            {
+                var captured = d;
+                var tb = new ToggleButton { Content = d.Title(), Height = 26, Padding = new Thickness(8, 0, 8, 0), FontSize = 12 };
+                tb.Click += (_, _) => { vm.SetShapeStrokeDash(captured); SyncValuesOnly(); };
+                _valueSyncActions.Add(() => tb.IsChecked = vm.ShapeStrokeDash == captured);
+                dashRow.Children.Add(tb);
+            }
+            styleStack.Children.Add(dashRow);
+
+            if (!isLine)
+            {
+                var alignRow = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 4 };
+                alignRow.Children.Add(new TextBlock { Text = "对齐", Width = 32, VerticalAlignment = VerticalAlignment.Center, FontSize = 12 });
+                foreach (var a in new[] { InkShapeStrokeAlign.Inside, InkShapeStrokeAlign.Center, InkShapeStrokeAlign.Outside })
+                {
+                    var captured = a;
+                    var tb = new ToggleButton { Content = a.Title(), Height = 26, Padding = new Thickness(8, 0, 8, 0), FontSize = 12 };
+                    tb.Click += (_, _) => { vm.SetShapeStrokeAlign(captured); SyncValuesOnly(); };
+                    _valueSyncActions.Add(() => tb.IsChecked = vm.ShapeStrokeAlign == captured);
+                    alignRow.Children.Add(tb);
+                }
+                styleStack.Children.Add(alignRow);
+            }
+
+            var capRow = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 4 };
+            capRow.Children.Add(new TextBlock { Text = "端点", Width = 32, VerticalAlignment = VerticalAlignment.Center, FontSize = 12 });
+            foreach (var c in new[] { InkShapeLineCap.Butt, InkShapeLineCap.Round, InkShapeLineCap.Square })
+            {
+                var captured = c;
+                var tb = new ToggleButton { Content = c.Title(), Height = 26, Padding = new Thickness(8, 0, 8, 0), FontSize = 12 };
+                tb.Click += (_, _) => { vm.SetShapeStrokeCap(captured); SyncValuesOnly(); };
+                _valueSyncActions.Add(() => tb.IsChecked = vm.ShapeStrokeCap == captured);
+                capRow.Children.Add(tb);
+            }
+            styleStack.Children.Add(capRow);
+
+            var styleBtn = new DropDownButton
+            {
+                Content = "线型",
+                Flyout = new Flyout { Content = styleStack },
+                Height = 28,
+                Padding = new Thickness(8, 0, 6, 0),
+                VerticalAlignment = VerticalAlignment.Center,
+            };
+            OptionsPanel.Children.Add(styleBtn);
+        }
+
+        // 4. Kind-specific controls
+        if (vm.ActiveShapeKind is InkShapeKind.Rectangle or InkShapeKind.RoundedRectangle or InkShapeKind.Triangle or InkShapeKind.Polygon)
+        {
+            AddDivider();
+            OptionsPanel.Children.Add(new TextBlock { Text = "圆角", FontSize = 12, VerticalAlignment = VerticalAlignment.Center, Foreground = ThemeResourceHelper.GetBrush(this, "InspectorSecondaryTextBrush") });
+            var rBox = new NumberBox
+            {
+                Minimum = 0,
+                Maximum = 500,
+                Width = 62,
+                SpinButtonPlacementMode = NumberBoxSpinButtonPlacementMode.Hidden,
+                VerticalAlignment = VerticalAlignment.Center,
+            };
+            rBox.ValueChanged += (_, args) =>
+            {
+                if (_updatingValues || !double.IsFinite(args.NewValue)) return;
+                vm.SetShapeCornerRadius((float)args.NewValue, notifyState: false);
+            };
+            _valueSyncActions.Add(() => rBox.Value = Math.Round(vm.ShapeCornerRadius, 0));
+            OptionsPanel.Children.Add(rBox);
+        }
+
+        if (vm.ActiveShapeKind == InkShapeKind.Polygon)
+        {
+            OptionsPanel.Children.Add(new TextBlock { Text = "边数", FontSize = 12, VerticalAlignment = VerticalAlignment.Center, Foreground = ThemeResourceHelper.GetBrush(this, "InspectorSecondaryTextBrush") });
+            var sBox = new NumberBox
+            {
+                Minimum = 3,
+                Maximum = 64,
+                Width = 54,
+                SpinButtonPlacementMode = NumberBoxSpinButtonPlacementMode.Hidden,
+                VerticalAlignment = VerticalAlignment.Center,
+            };
+            sBox.ValueChanged += (_, args) =>
+            {
+                if (_updatingValues || !double.IsFinite(args.NewValue)) return;
+                vm.SetShapePolygonSides((int)Math.Round(args.NewValue));
+            };
+            _valueSyncActions.Add(() => sBox.Value = vm.ShapePolygonSides);
+            OptionsPanel.Children.Add(sBox);
+
+            AddMetricSlider("星形", 10, 100, "%", false, 0, () => vm.ShapeStarRatio * 100.0, v => vm.SetShapeStarRatio((float)(v / 100.0)), compact ? 64 : 80);
+        }
+
+        if (isLine)
+        {
+            AddDivider();
+            AddLabeledToggle("\uE76B", "起点箭头", "ToggleShapeArrowStart", "在直线起点添加箭头", () => vm.ShapeLineArrowStart, v => vm.SetShapeLineArrowStart(v));
+            AddLabeledToggle("\uE76C", "终点箭头", "ToggleShapeArrowEnd", "在直线终点添加箭头", () => vm.ShapeLineArrowEnd, v => vm.SetShapeLineArrowEnd(v));
+        }
+
+        if (!isSelection)
+        {
+            AddDivider();
+            AddMetricSlider("不透明度", 1, 100, "%", false, 0, () => vm.ShapeOpacity * 100.0, v => vm.SetShapeOpacity((float)(v / 100.0)), compact ? 68 : 84);
+            AddLabeledToggle("\uE790", "颜料混色", "ToggleShapePigment", "使用 Kubelka-Munk 光谱颜料混色",
+                () => vm.ShapePigmentMixing,
+                v => { vm.SetShapePigmentMixing(v); vm.RequestFocusCanvas(); });
+        }
+
+        if (vm.HasActiveShapeDraft)
+        {
+            AddDivider();
+            AddActionButton("\uE73E", "应用", "BtnShapeApply", "应用形状 (Enter)", () => vm.CommitActiveShapeDraft());
+            AddActionButton("\uE711", "取消", "BtnShapeCancel", "取消形状 (Esc)", () => vm.CancelActiveShapeDraft());
+        }
+    }
+
+    private Button CreateShapeColorPickerButton(
+        StudioViewModel vm,
+        string label,
+        bool isStroke,
+        Func<bool> getEnabled,
+        Func<RgbColor> getColor,
+        Func<bool> getFollowFg,
+        Action<bool> setEnabled,
+        Action<bool> setFollowFg,
+        Action<RgbColor> setColor)
+    {
+        var swatch = new Border
+        {
+            Width = 16,
+            Height = 16,
+            CornerRadius = new CornerRadius(3),
+            BorderThickness = new Thickness(isStroke ? 3 : 1),
+        };
+        var slashLine = new Line
+        {
+            X1 = 2, Y1 = 14, X2 = 14, Y2 = 2,
+            Stroke = new SolidColorBrush(Microsoft.UI.Colors.Red),
+            StrokeThickness = 1.6,
+            IsHitTestVisible = false,
+        };
+        var swatchHost = new Grid { Width = 16, Height = 16 };
+        swatchHost.Children.Add(swatch);
+        swatchHost.Children.Add(slashLine);
+
+        var btn = new Button
+        {
+            Height = 28,
+            Padding = new Thickness(6, 0, 6, 0),
+            CornerRadius = new CornerRadius(4),
+            Style = (Style)Application.Current.Resources["SubtleButtonStyle"],
+            Content = new StackPanel
+            {
+                Orientation = Orientation.Horizontal,
+                Spacing = 5,
+                Children =
+                {
+                    new TextBlock { Text = label, FontSize = 12, VerticalAlignment = VerticalAlignment.Center },
+                    swatchHost,
+                },
+            },
+        };
+
+        var flyoutPanel = new StackPanel { Spacing = 8, Width = 228 };
+        var topRow = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 4 };
+        var noneBtn = new ToggleButton { Content = "无", Height = 26, Padding = new Thickness(10, 0, 10, 0), FontSize = 12 };
+        noneBtn.Click += (_, _) => { setEnabled(false); SyncValuesOnly(); };
+        topRow.Children.Add(noneBtn);
+
+        if (!isStroke)
+        {
+            var followBtn = new ToggleButton { Content = "前景色", Height = 26, Padding = new Thickness(8, 0, 8, 0), FontSize = 12 };
+            followBtn.Click += (_, _) => { setEnabled(true); setFollowFg(true); SyncValuesOnly(); };
+            topRow.Children.Add(followBtn);
+            _valueSyncActions.Add(() => followBtn.IsChecked = getEnabled() && getFollowFg());
+        }
+        else
+        {
+            var pickFgBtn = new Button { Content = "前景色", Height = 26, Padding = new Thickness(8, 0, 8, 0), FontSize = 12 };
+            pickFgBtn.Click += (_, _) => { setColor(vm.ForegroundColor); SyncValuesOnly(); };
+            topRow.Children.Add(pickFgBtn);
+        }
+
+        var pickBgBtn = new Button { Content = "背景色", Height = 26, Padding = new Thickness(8, 0, 8, 0), FontSize = 12 };
+        pickBgBtn.Click += (_, _) => { setColor(vm.BackgroundColor); SyncValuesOnly(); };
+        topRow.Children.Add(pickBgBtn);
+        flyoutPanel.Children.Add(topRow);
+
+        // 18 preset color grid (6 × 3)
+        int[] presetHex =
+        [
+            0x000000, 0x525252, 0xA3A3A3, 0xFFFFFF, 0xE11D48, 0xF97316,
+            0xFACC15, 0x22C55E, 0x06B6D4, 0x2563EB, 0x7C3AED, 0xEC4899,
+            0x7F1D1D, 0x78350F, 0x14532D, 0x1E3A8A, 0x4C1D95, 0x831843,
+        ];
+        var grid = new Grid { RowSpacing = 4, ColumnSpacing = 4 };
+        for (int c = 0; c < 6; c++) grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+        for (int r = 0; r < 3; r++) grid.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+        for (int i = 0; i < presetHex.Length; i++)
+        {
+            var col = RgbColor.FromHex(presetHex[i]);
+            var cb = new Button
+            {
+                Width = 30,
+                Height = 22,
+                Padding = new Thickness(0),
+                CornerRadius = new CornerRadius(3),
+                BorderThickness = new Thickness(1),
+                BorderBrush = ThemeResourceHelper.GetBrush(this, "ControlStrokeColorDefaultBrush"),
+                Background = new SolidColorBrush(col.ToWinUIColor()),
+            };
+            cb.Click += (_, _) => { setColor(col); SyncValuesOnly(); };
+            Grid.SetRow(cb, i / 6);
+            Grid.SetColumn(cb, i % 6);
+            grid.Children.Add(cb);
+        }
+        flyoutPanel.Children.Add(grid);
+
+        // Hex input
+        var hexBox = new TextBox { PlaceholderText = "#RRGGBB", MaxLength = 7, Height = 30 };
+        hexBox.KeyDown += (_, ke) =>
+        {
+            if (ke.Key == Windows.System.VirtualKey.Enter)
+            {
+                string raw = hexBox.Text.Trim().TrimStart('#');
+                if (raw.Length == 6 && int.TryParse(raw, System.Globalization.NumberStyles.HexNumber, null, out int parsed))
+                {
+                    setColor(RgbColor.FromHex(parsed));
+                    SyncValuesOnly();
+                }
+            }
+        };
+        flyoutPanel.Children.Add(hexBox);
+
+        btn.Flyout = new Flyout { Content = flyoutPanel };
+
+        _valueSyncActions.Add(() =>
+        {
+            bool en = getEnabled();
+            var col = getColor();
+            noneBtn.IsChecked = !en;
+            slashLine.Visibility = en ? Visibility.Collapsed : Visibility.Visible;
+            if (!en)
+            {
+                swatch.Background = new SolidColorBrush(Microsoft.UI.Colors.White);
+                swatch.BorderBrush = ThemeResourceHelper.GetBrush(this, "ControlStrokeColorDefaultBrush");
+            }
+            else if (isStroke)
+            {
+                swatch.Background = new SolidColorBrush(Microsoft.UI.Colors.Transparent);
+                swatch.BorderBrush = new SolidColorBrush(col.ToWinUIColor());
+            }
+            else
+            {
+                swatch.Background = new SolidColorBrush(col.ToWinUIColor());
+                swatch.BorderBrush = ThemeResourceHelper.GetBrush(this, "ControlStrokeColorDefaultBrush");
+            }
+            hexBox.Text = $"#{col.R8:X2}{col.G8:X2}{col.B8:X2}";
+        });
+
+        return btn;
     }
 
     private void AddMetricSlider(string label, double min, double max, string suffix, bool logScale, int decimals, Func<double> getter, Action<double> setter, double width)

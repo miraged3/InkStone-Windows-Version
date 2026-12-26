@@ -426,6 +426,7 @@ public sealed partial class StudioViewModel
     private void ApplyColorStateChange(ColorTransitionResult result, bool pushNative, bool scheduleSave)
     {
         SyncColorPropertiesFromState();
+        NotifyForegroundChangedForShape();
         if (result.RecordedHistoryColor.HasValue)
         {
             SyncObservableRecentColors();

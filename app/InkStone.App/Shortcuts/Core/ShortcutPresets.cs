@@ -65,6 +65,8 @@ public static class ShortcutPresets
             [ShortcutAction.ToolTransform] = ShortcutBinding.FromKey(WinScanCodeMap.T, Ctrl),
             [ShortcutAction.ToolHand] = ShortcutBinding.FromKey(WinScanCodeMap.H),
             [ShortcutAction.ToolZoom] = ShortcutBinding.FromKey(WinScanCodeMap.Z),
+            [ShortcutAction.ToolShape] = ShortcutBinding.FromKey(WinScanCodeMap.U),
+            [ShortcutAction.ToolCycleShape] = ShortcutBinding.FromKey(WinScanCodeMap.U, Shift),
 
             // Brush & Color (7 bound)
             [ShortcutAction.BrushSizeDecrease] = ShortcutBinding.FromKey(WinScanCodeMap.LeftBracket),
@@ -151,6 +153,8 @@ public static class ShortcutPresets
         map[ShortcutAction.ToolWand] = ShortcutBinding.FromKey(WinScanCodeMap.N);
         map[ShortcutAction.ToolLiquify] = ShortcutBinding.FromKey(WinScanCodeMap.M);
         map[ShortcutAction.ToolZoom] = ShortcutBinding.FromKey(WinScanCodeMap.P);
+        map[ShortcutAction.ToolShape] = ShortcutBinding.FromKey(WinScanCodeMap.T);
+        map[ShortcutAction.ToolCycleShape] = ShortcutBinding.FromKey(WinScanCodeMap.T, Shift);
 
         map[ShortcutAction.ColorSwap] = ShortcutBinding.FromKey(WinScanCodeMap.Quote);
         map[ShortcutAction.ColorResetDefault] = ShortcutBinding.FromKey(WinScanCodeMap.Quote, Shift);

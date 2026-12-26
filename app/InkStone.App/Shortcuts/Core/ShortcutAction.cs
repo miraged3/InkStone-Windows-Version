@@ -5,7 +5,7 @@ using InkStone.App.Native;
 namespace InkStone.App.Shortcuts;
 
 /// <summary>
-/// Fixed 8-category taxonomy for InkStone v1.2.0 shortcuts (17/14/5/10/17/9/11/5 = 88 actions).
+/// Fixed 8-category taxonomy for InkStone shortcuts (19/14/5/10/17/9/11/5 = 90 actions).
 /// </summary>
 public enum ShortcutCategory
 {
@@ -42,11 +42,11 @@ public enum ShortcutPresetId
 }
 
 /// <summary>
-/// Complete 88-action catalog matching fixtures/shortcut-actions-and-presets-reference.json.
+/// Complete 90-action catalog matching fixtures/shortcut-actions-and-presets-reference.json.
 /// </summary>
 public enum ShortcutAction
 {
-    // Tools (17)
+    // Tools (19)
     ToolBrush,
     ToolSmudge,
     ToolEraser,
@@ -64,6 +64,8 @@ public enum ShortcutAction
     ToolTransform,
     ToolHand,
     ToolZoom,
+    ToolShape,
+    ToolCycleShape,
 
     // Brush & Color (14)
     BrushSizeDecrease,
@@ -301,7 +303,8 @@ public static class ShortcutActionMetadata
         ShortcutAction.ToolGradient or ShortcutAction.ToolCycleFill or ShortcutAction.ToolPicker or
         ShortcutAction.EyedropperToggleSampleSource or ShortcutAction.ToolLasso or ShortcutAction.ToolWand or
         ShortcutAction.ToolMove or ShortcutAction.ToolLiquify or ShortcutAction.ToolTransform or
-        ShortcutAction.ToolHand or ShortcutAction.ToolZoom => ShortcutCategory.Tools,
+        ShortcutAction.ToolHand or ShortcutAction.ToolZoom or
+        ShortcutAction.ToolShape or ShortcutAction.ToolCycleShape => ShortcutCategory.Tools,
 
         ShortcutAction.BrushSizeDecrease or ShortcutAction.BrushSizeIncrease or
         ShortcutAction.BrushHardnessDecrease or ShortcutAction.BrushHardnessIncrease or
@@ -349,7 +352,7 @@ public static class ShortcutActionMetadata
         ShortcutAction.ToolWillow or ShortcutAction.ToolBucket or ShortcutAction.ToolGradient or
         ShortcutAction.ToolPicker or ShortcutAction.ToolLasso or ShortcutAction.ToolWand or
         ShortcutAction.ToolMove or ShortcutAction.ToolLiquify or ShortcutAction.ToolTransform or
-        ShortcutAction.ToolHand => ShortcutKind.Tool,
+        ShortcutAction.ToolHand or ShortcutAction.ToolShape => ShortcutKind.Tool,
 
         ShortcutAction.ToolZoom => ShortcutKind.SpringTool,
 
@@ -398,6 +401,8 @@ public static class ShortcutActionMetadata
         ShortcutAction.ToolTransform => "自由变换",
         ShortcutAction.ToolHand => "抓手",
         ShortcutAction.ToolZoom => "缩放",
+        ShortcutAction.ToolShape => "形状工具",
+        ShortcutAction.ToolCycleShape => "切换形状子工具",
 
         ShortcutAction.BrushSizeDecrease => "减小笔尖大小",
         ShortcutAction.BrushSizeIncrease => "增大笔尖大小",
@@ -512,6 +517,8 @@ public static class ShortcutActionMetadata
         ShortcutAction.ToolTransform => "free transform scale rotate bianhuan",
         ShortcutAction.ToolHand => "hand pan zhuashou",
         ShortcutAction.ToolZoom => "zoom magnify suofang",
+        ShortcutAction.ToolShape => "shape rect ellipse triangle polygon line xingzhuang juxing tuoyuan",
+        ShortcutAction.ToolCycleShape => "cycle switch shape tool qiehuan xingzhuang",
         ShortcutAction.BrushSizeDecrease => "brush size smaller decrease bijian daxiao",
         ShortcutAction.BrushSizeIncrease => "brush size larger increase bijian daxiao",
         ShortcutAction.BrushHardnessDecrease => "brush hardness softer decrease yingdu",
@@ -603,6 +610,7 @@ public static class ShortcutActionMetadata
         ShortcutAction.ToolTransform or ShortcutAction.TransformFlipH or ShortcutAction.TransformFlipV or ShortcutAction.TransformRotate90 => "\uE7A8",
         ShortcutAction.ToolHand or ShortcutAction.GesturePan => "\uE7C9",
         ShortcutAction.ToolZoom or ShortcutAction.ViewZoomIn or ShortcutAction.ViewZoomOut => "\uE71E",
+        ShortcutAction.ToolShape or ShortcutAction.ToolCycleShape => "\uE739",
 
         ShortcutAction.BrushSizeDecrease or ShortcutAction.BrushSizeIncrease or ShortcutAction.GestureResizeBrush => "\uE91F",
         ShortcutAction.BrushHardnessDecrease or ShortcutAction.BrushHardnessIncrease => "\uE793",
@@ -677,6 +685,7 @@ public static class ShortcutActionMetadata
         ShortcutAction.ToolTransform => InkTool.Transform,
         ShortcutAction.ToolHand => InkTool.Hand,
         ShortcutAction.ToolZoom => InkTool.Zoom,
+        ShortcutAction.ToolShape => InkTool.Shape,
         _ => null,
     };
 
@@ -696,6 +705,7 @@ public static class ShortcutActionMetadata
         InkTool.Transform => ShortcutAction.ToolTransform,
         InkTool.Hand => ShortcutAction.ToolHand,
         InkTool.Zoom => ShortcutAction.ToolZoom,
+        InkTool.Shape => ShortcutAction.ToolShape,
         _ => ShortcutAction.ToolBrush,
     };
 }

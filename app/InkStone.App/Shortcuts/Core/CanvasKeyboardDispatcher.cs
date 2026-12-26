@@ -111,8 +111,8 @@ public sealed class CanvasKeyboardDispatcher
             return new CanvasKeyDispatchResult(CanvasKeyDispatchKind.DigitOpacity, OpacityValue: opacity);
         }
 
-        // 7. Arrow nudge in Move / Transform tools (unmodified = 1 px, Shift = 10 px)
-        if (activeTool is InkTool.Move or InkTool.Transform &&
+        // 7. Arrow nudge in Move / Transform / active Shape draft (unmodified = 1 px, Shift = 10 px)
+        if (activeTool is InkTool.Move or InkTool.Transform or InkTool.Shape &&
             (stdMods & ~WinModifiers.Shift) == WinModifiers.None &&
             WinScanCodeMap.IsArrowKey(key))
         {

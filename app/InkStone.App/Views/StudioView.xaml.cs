@@ -240,6 +240,14 @@ public sealed partial class StudioView : UserControl
             {
                 ToolTipService.SetToolTip(btn, ColorSwatch.FormatDynamicTooltip(_viewModel, tool.Title(), ShortcutAction.ToolEraser, "右键打开橡皮笔刷选项"));
             }
+            else if (tool == InkTool.Shape)
+            {
+                var kind = _viewModel?.ActiveShapeKind ?? InkShapeKind.Rectangle;
+                string cycleHint = _viewModel?.ShortcutDisplayProvider?.GetDisplayString(ShortcutAction.ToolCycleShape) is { Length: > 0 } cycleKey
+                    ? $"右键切换形状 ({cycleKey})"
+                    : "右键切换形状";
+                ToolTipService.SetToolTip(btn, ColorSwatch.FormatDynamicTooltip(_viewModel, $"{kind.Title()}工具", ShortcutAction.ToolShape, cycleHint));
+            }
             else
             {
                 var action = ShortcutActionMetadata.ActionForTool(tool);
@@ -316,6 +324,7 @@ public sealed partial class StudioView : UserControl
         (InkTool.Eraser,    "\uE75C", false),
         (InkTool.Willow,    "PATH:Willow", false),
         (InkTool.Bucket,    "PATH:Bucket", false),
+        (InkTool.Shape,     "PATH:ShapeRect", false),
         (InkTool.Picker,    "\uEF3C", false),
         (InkTool.Lasso,     "PATH:Lasso", true),
         (InkTool.Wand,      "PATH:Wand", false),
@@ -349,6 +358,18 @@ public sealed partial class StudioView : UserControl
                 "M 8.5,1.5 C 12.6,1.5 15.5,4.1 15.5,7.3 C 15.5,10.5 12.6,13.0 8.5,13.0 C 7.4,13.0 6.3,12.8 5.4,12.5 C 4.9,13.5 3.9,14.8 2.4,15.2 C 1.8,15.3 1.3,14.9 1.4,14.3 C 1.6,13.4 2.5,12.5 3.7,11.7 C 2.1,10.6 1.2,9.1 1.2,7.3 C 1.2,4.1 4.4,1.5 8.5,1.5 Z M 8.5,3.1 C 5.3,3.1 2.8,5.0 2.8,7.3 C 2.8,9.6 5.3,11.4 8.5,11.4 C 11.7,11.4 13.9,9.6 13.9,7.3 C 13.9,5.0 11.7,3.1 8.5,3.1 Z",
             "PATH:Hand" =>
                 "M 7.8,1.0 C 8.4,1.0 8.9,1.5 8.9,2.1 L 8.9,7.2 L 9.6,7.2 L 9.6,2.3 C 9.6,1.7 10.1,1.2 10.7,1.2 C 11.3,1.2 11.8,1.7 11.8,2.3 L 11.8,7.6 L 12.5,7.6 L 12.5,3.8 C 12.5,3.2 13.0,2.7 13.6,2.7 C 14.2,2.7 14.7,3.2 14.7,3.8 L 14.7,10.4 C 14.7,13.2 12.4,15.4 9.6,15.4 L 7.6,15.4 C 5.6,15.4 3.9,14.2 3.1,12.4 L 1.4,8.6 C 1.1,7.9 1.4,7.1 2.1,6.8 C 2.8,6.5 3.6,6.8 3.9,7.5 L 5.0,9.6 L 5.0,2.7 C 5.0,2.1 5.5,1.6 6.1,1.6 C 6.7,1.6 7.2,2.1 7.2,2.7 L 7.2,7.2 L 6.7,7.2 L 6.7,2.1 C 6.7,1.5 7.2,1.0 7.8,1.0 Z",
+            "PATH:ShapeRect" =>
+                "M 2,3 L 14,3 L 14,13 L 2,13 Z M 3.5,4.5 L 3.5,11.5 L 12.5,11.5 L 12.5,4.5 Z",
+            "PATH:ShapeRoundedRect" =>
+                "M 4,3 L 12,3 A 2,2 0 0 1 14,5 L 14,11 A 2,2 0 0 1 12,13 L 4,13 A 2,2 0 0 1 2,11 L 2,5 A 2,2 0 0 1 4,3 Z M 4.2,4.5 A 0.7,0.7 0 0 0 3.5,5.2 L 3.5,10.8 A 0.7,0.7 0 0 0 4.2,11.5 L 11.8,11.5 A 0.7,0.7 0 0 0 12.5,10.8 L 12.5,5.2 A 0.7,0.7 0 0 0 11.8,4.5 Z",
+            "PATH:ShapeEllipse" =>
+                "M 8,2.5 A 6,5.5 0 1 1 7.99,2.5 Z M 8,4 A 4.5,4 0 1 0 8.01,4 Z",
+            "PATH:ShapeTriangle" =>
+                "M 8,2 L 14.5,13.5 L 1.5,13.5 Z M 8,4.8 L 3.9,12 L 12.1,12 Z",
+            "PATH:ShapePolygon" =>
+                "M 8,1.8 L 14,5.2 L 14,11.2 L 8,14.4 L 2,11.2 L 2,5.2 Z M 8,3.5 L 3.5,6.1 L 3.5,10.3 L 8,12.7 L 12.5,10.3 L 12.5,6.1 Z",
+            "PATH:ShapeLine" =>
+                "M 2.3,12.6 L 12.6,2.3 L 13.7,3.4 L 3.4,13.7 Z",
             _ => "M 2,2 L 14,2 L 14,14 L 2,14 Z",
         };
 
@@ -418,6 +439,42 @@ public sealed partial class StudioView : UserControl
                 };
                 btn.ContextFlyout = flyout;
             }
+            else if (tool == InkTool.Shape)
+            {
+                var shapeFlyout = new MenuFlyout();
+                (InkShapeKind Kind, string Label, string Icon)[] shapeItems =
+                [
+                    (InkShapeKind.Rectangle, "矩形工具", "PATH:ShapeRect"),
+                    (InkShapeKind.RoundedRectangle, "圆角矩形工具", "PATH:ShapeRoundedRect"),
+                    (InkShapeKind.Ellipse, "椭圆工具", "PATH:ShapeEllipse"),
+                    (InkShapeKind.Triangle, "三角形工具", "PATH:ShapeTriangle"),
+                    (InkShapeKind.Polygon, "多边形工具", "PATH:ShapePolygon"),
+                    (InkShapeKind.Line, "直线工具", "PATH:ShapeLine"),
+                ];
+                foreach (var (kind, label, iconSpec) in shapeItems)
+                {
+                    var item = new MenuFlyoutItem { Text = label, Icon = CreateToolIcon(iconSpec) };
+                    var captured = kind;
+                    item.Click += (_, _) =>
+                    {
+                        _viewModel?.SelectShapeKind(captured);
+                        _viewModel?.RequestFocusCanvas();
+                    };
+                    shapeFlyout.Items.Add(item);
+                }
+                shapeFlyout.Opening += (_, _) =>
+                {
+                    string uKey = _viewModel?.ShortcutDisplayProvider?.FormatShortcut(ShortcutAction.ToolShape) ?? string.Empty;
+                    for (int i = 0; i < shapeFlyout.Items.Count; i++)
+                    {
+                        if (shapeFlyout.Items[i] is MenuFlyoutItem mi)
+                        {
+                            mi.KeyboardAcceleratorTextOverride = (i == (int)(_viewModel?.ActiveShapeKind ?? InkShapeKind.Rectangle)) ? uKey : string.Empty;
+                        }
+                    }
+                };
+                btn.ContextFlyout = shapeFlyout;
+            }
             else if (tool == InkTool.Eraser)
             {
                 var eraserFlyout = new MenuFlyout();
@@ -483,6 +540,19 @@ public sealed partial class StudioView : UserControl
 
             host.Children.Add(btn);
             host.Children.Add(indicator);
+            if (tool is InkTool.Bucket or InkTool.Shape)
+            {
+                var corner = new Polygon
+                {
+                    Points = [new Windows.Foundation.Point(4, 0), new Windows.Foundation.Point(4, 4), new Windows.Foundation.Point(0, 4)],
+                    Fill = ThemeResourceHelper.GetBrush(this, "InspectorSecondaryTextBrush"),
+                    HorizontalAlignment = HorizontalAlignment.Right,
+                    VerticalAlignment = VerticalAlignment.Bottom,
+                    Margin = new Thickness(0, 0, 5, 4),
+                    IsHitTestVisible = false,
+                };
+                host.Children.Add(corner);
+            }
 
             _toolButtons[tool] = btn;
             _toolIndicators[tool] = indicator;
@@ -545,6 +615,25 @@ public sealed partial class StudioView : UserControl
                     RefreshDynamicShortcuts();
                 }
                 AutomationProperties.SetName(btn, _viewModel.ActiveFillTool.Title());
+            }
+            else if (tool == InkTool.Shape)
+            {
+                string desiredSpec = _viewModel.ActiveShapeKind switch
+                {
+                    InkShapeKind.RoundedRectangle => "PATH:ShapeRoundedRect",
+                    InkShapeKind.Ellipse => "PATH:ShapeEllipse",
+                    InkShapeKind.Triangle => "PATH:ShapeTriangle",
+                    InkShapeKind.Polygon => "PATH:ShapePolygon",
+                    InkShapeKind.Line => "PATH:ShapeLine",
+                    _ => "PATH:ShapeRect",
+                };
+                if (btn.Tag as string != desiredSpec)
+                {
+                    btn.Content = CreateToolIcon(desiredSpec);
+                    btn.Tag = desiredSpec;
+                    RefreshDynamicShortcuts();
+                }
+                AutomationProperties.SetName(btn, $"{_viewModel.ActiveShapeKind.Title()}工具");
             }
         }
     }

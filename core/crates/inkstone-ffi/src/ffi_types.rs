@@ -8,11 +8,12 @@ use std::panic::{catch_unwind, AssertUnwindSafe};
 use inkstone_engine::{
     Affine2D, Blend, BrushFamily, BrushProfile, BrushSettings, BrushTipShape, CanvasColorSpace,
     CharcoalGrain, EraserSettings, FlatLayerDesc, GradientStop, HslColor, HsvColor, InkColor,
-    InkError, LabColor, LayerKind, PointF, RectF, Sample, Tool, Viewport, WandOptions,
+    InkError, LabColor, LayerKind, PointF, RectF, Sample, ShapeDashStyle, ShapeKind, ShapeLineCap,
+    ShapeMode, ShapeParams, ShapeStrokeAlign, Tool, Viewport, WandOptions,
 };
 use uuid::Uuid;
 
-pub const INKSTONE_ABI_VERSION: u32 = 5;
+pub const INKSTONE_ABI_VERSION: u32 = 6;
 
 pub type InkBool = u8;
 pub const INK_FALSE: InkBool = 0;
@@ -48,6 +49,82 @@ pub type InkMaskOp = i32;
 pub type InkLayerMaskSource = i32;
 pub type InkExportFormat = i32;
 pub type InkLibrarySort = i32;
+pub type InkShapeKind = i32;
+pub type InkShapeMode = i32;
+pub type InkShapeStrokeAlign = i32;
+pub type InkShapeDashStyle = i32;
+pub type InkShapeLineCap = i32;
+
+#[repr(C)]
+#[derive(Debug, Clone, Copy)]
+pub struct InkShapeParams {
+    pub kind: InkShapeKind,
+    pub mode: InkShapeMode,
+    pub x: f32,
+    pub y: f32,
+    pub width: f32,
+    pub height: f32,
+    pub rotation: f32,
+    pub corner_radius: f32,
+    pub polygon_sides: i32,
+    pub star_ratio: f32,
+    pub fill_color: InkColorC,
+    pub stroke_color: InkColorC,
+    pub stroke_width: f32,
+    pub stroke_align: InkShapeStrokeAlign,
+    pub stroke_dash: InkShapeDashStyle,
+    pub stroke_cap: InkShapeLineCap,
+    pub opacity: f32,
+    pub fill_enabled: InkBool,
+    pub stroke_enabled: InkBool,
+    pub pigment: InkBool,
+    pub arrow_start: InkBool,
+    pub arrow_end: InkBool,
+    pub _pad: [u8; 3],
+}
+
+impl TryFrom<InkShapeParams> for ShapeParams {
+    type Error = InkError;
+
+    fn try_from(p: InkShapeParams) -> Result<Self, Self::Error> {
+        let kind = ShapeKind::from_i32(p.kind)
+            .ok_or_else(|| InkError::InvalidArg(format!("无效形状类型: {}", p.kind)))?;
+        let mode = ShapeMode::from_i32(p.mode)
+            .ok_or_else(|| InkError::InvalidArg(format!("无效形状模式: {}", p.mode)))?;
+        let stroke_align = ShapeStrokeAlign::from_i32(p.stroke_align)
+            .ok_or_else(|| InkError::InvalidArg(format!("无效描边对齐: {}", p.stroke_align)))?;
+        let stroke_dash = ShapeDashStyle::from_i32(p.stroke_dash)
+            .ok_or_else(|| InkError::InvalidArg(format!("无效描边线型: {}", p.stroke_dash)))?;
+        let stroke_cap = ShapeLineCap::from_i32(p.stroke_cap)
+            .ok_or_else(|| InkError::InvalidArg(format!("无效端点样式: {}", p.stroke_cap)))?;
+        Ok(Self {
+            kind,
+            mode,
+            x: p.x,
+            y: p.y,
+            width: p.width,
+            height: p.height,
+            rotation: p.rotation,
+            corner_radius: p.corner_radius,
+            polygon_sides: p.polygon_sides,
+            star_ratio: p.star_ratio,
+            fill_color: InkColor::new(p.fill_color.r, p.fill_color.g, p.fill_color.b),
+            fill_alpha: p.fill_color.a.clamp(0.0, 1.0),
+            stroke_color: InkColor::new(p.stroke_color.r, p.stroke_color.g, p.stroke_color.b),
+            stroke_alpha: p.stroke_color.a.clamp(0.0, 1.0),
+            stroke_width: p.stroke_width,
+            stroke_align,
+            stroke_dash,
+            stroke_cap,
+            opacity: p.opacity,
+            fill_enabled: p.fill_enabled != 0,
+            stroke_enabled: p.stroke_enabled != 0,
+            pigment: p.pigment != 0,
+            arrow_start: p.arrow_start != 0,
+            arrow_end: p.arrow_end != 0,
+        })
+    }
+}
 
 #[repr(C)]
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]

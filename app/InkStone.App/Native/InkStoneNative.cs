@@ -4,12 +4,12 @@ using System.Runtime.InteropServices;
 namespace InkStone.App.Native;
 
 /// <summary>
-/// Flat C99 P/Invoke bindings matching core/crates/inkstone-ffi/include/inkstone_core.h (ABI v5).
+/// Flat C99 P/Invoke bindings matching core/crates/inkstone-ffi/include/inkstone_core.h (ABI v6).
 /// </summary>
 public static unsafe partial class InkStoneNative
 {
     public const string DllName = "inkstone_core.dll";
-    public const uint ExpectedAbiVersion = 5;
+    public const uint ExpectedAbiVersion = 6;
 
     // 1. ABI Version, Errors & Memory Deallocation
     [LibraryImport(DllName)]
@@ -340,6 +340,19 @@ public static unsafe partial class InkStoneNative
 
     [LibraryImport(DllName)]
     public static partial InkStatus inkstone_willow_cancel(nint engine);
+
+    // 7b. Parametric Shape Tool (PS Live Shapes)
+    [LibraryImport(DllName)]
+    public static partial InkStatus inkstone_shape_preview(nint engine, in InkShapeParams shape);
+
+    [LibraryImport(DllName)]
+    public static partial InkStatus inkstone_shape_commit(nint engine, in InkShapeParams shape, out byte outApplied);
+
+    [LibraryImport(DllName)]
+    public static partial InkStatus inkstone_shape_cancel(nint engine);
+
+    [LibraryImport(DllName)]
+    public static partial InkStatus inkstone_shape_selection(nint engine, in InkShapeParams shape, InkMaskOp op);
 
     // 8. Bucket Flood Fill & Gradient
     [LibraryImport(DllName)]

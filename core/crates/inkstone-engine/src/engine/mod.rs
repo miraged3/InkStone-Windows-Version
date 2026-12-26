@@ -24,10 +24,12 @@ use crate::document::Painting;
 use crate::error::{InkError, InkResult};
 use crate::gpu_backend::{GpuBackend, GpuFormat, PresentFrameDesc, SelectionOverlayDesc};
 use crate::selection::PixelMask;
+use crate::shape::{rasterize_shape_selection, ShapePreview, ShapeTileUpdate};
 use crate::types::{
     clamp_f32, tile_keys_in_rect, Blend, BrushProfile, BrushSettings, CanvasColorSpace, Dab,
-    EraserSettings, EyedropperSampleSource, LayerKind, PaintGpu, PointF, RectF, RegionGpu, Sample,
-    TileKey, Tool, Viewport, WillowMode, MAX_CANVAS_SIDE, TILE_BYTES, TILE_SIDE,
+    EraserSettings, EyedropperSampleSource, LayerInfo, LayerKind, MaskOp, PaintGpu, PointF, RectF,
+    RegionGpu, Sample, ShapeMode, ShapeParams, TileKey, Tool, Viewport, WillowMode, MAX_CANVAS_SIDE,
+    TILE_BYTES, TILE_SIDE,
 };
 use crate::undo::{
     HistoryContents, HistoryEntry, Snapshot, UndoArchive, UndoArchiveStore, HOT_UNDO_BUDGET_BYTES,
@@ -213,6 +215,8 @@ pub struct Engine<G: GpuBackend> {
     pub stroke: Option<StrokeState<G::Texture>>,
     pub sampler: Option<StrokeSampler>,
     pub willow: Option<WillowStroke<G::Texture>>,
+    pub shape_preview: Option<ShapePreview<G::Texture>>,
+    shape_overlay_above: Option<(Uuid, G::Texture)>,
     pub floating: Option<Floating<G::Texture>>,
     pub saved_revision: u64,
     pub tool: Tool,
@@ -296,6 +300,8 @@ impl<G: GpuBackend> Engine<G> {
             stroke: None,
             sampler: None,
             willow: None,
+            shape_preview: None,
+            shape_overlay_above: None,
             floating: None,
             saved_revision,
             tool: Tool::Brush,
@@ -388,7 +394,8 @@ impl<G: GpuBackend> Engine<G> {
     /// An autosave must never commit an interaction or capture its temporary pixels.
     pub fn can_checkpoint(&self) -> bool {
         self.is_edited() && self.stroke.is_none() && self.floating.is_none()
-            && self.willow.is_none() && self.opacity_drag_before.is_none() && self.blend_preview.is_none()
+            && self.willow.is_none() && self.shape_preview.is_none()
+            && self.opacity_drag_before.is_none() && self.blend_preview.is_none()
     }
 
     pub fn mark_saved(&mut self) {
@@ -417,7 +424,7 @@ impl<G: GpuBackend> Engine<G> {
             has_floating_transform: self.floating.is_some(),
             has_active_willow: self.willow.is_some(),
             is_dirty: self.is_edited(),
-            can_undo: !self.past.is_empty() || self.willow.is_some() || self.floating.is_some(),
+            can_undo: !self.past.is_empty() || self.willow.is_some() || self.shape_preview.is_some() || self.floating.is_some(),
             can_redo: !self.future.is_empty() && self.floating.is_none(),
         }
     }
@@ -553,6 +560,8 @@ impl<G: GpuBackend> Engine<G> {
 
     pub fn replace(&mut self, mut p: Painting<G::Texture>, saved: bool) {
         self.willow = None;
+        self.shape_preview = None;
+        self.shape_overlay_above = None;
         self.solo_mask = false;
         self.release_render_caches();
         if p.revision == 0 {
@@ -597,6 +606,7 @@ impl<G: GpuBackend> Engine<G> {
         changes_pixels: bool,
     ) -> InkResult<()> {
         self.cancel_willow();
+        self.cancel_shape_preview();
         self.cancel_wand_preview();
         if changes_pixels {
             self.doc.revision = self.allocate_revision();
@@ -631,6 +641,8 @@ impl<G: GpuBackend> Engine<G> {
 
     pub fn restore(&mut self, s: Snapshot<G::Texture>) {
         self.willow = None;
+        self.shape_preview = None;
+        self.shape_overlay_above = None;
         self.solo_mask = false;
         self.doc = s.doc;
         self.mask = s.mask;
@@ -650,6 +662,10 @@ impl<G: GpuBackend> Engine<G> {
         }
         if self.willow.is_some() {
             self.cancel_willow();
+            return Ok(());
+        }
+        if self.shape_preview.is_some() {
+            self.cancel_shape_preview();
             return Ok(());
         }
         if self.floating.is_some() {
@@ -1633,6 +1649,221 @@ impl<G: GpuBackend> Engine<G> {
     }
 
     // -------------------------------------------------------------------------
+    // Parametric Shape Tool (PS-style live preview + commit + selection)
+    // -------------------------------------------------------------------------
+
+    pub fn preview_shape(&mut self, params: ShapeParams) -> InkResult<()> {
+        if params.mode == ShapeMode::Selection {
+            self.cancel_shape_preview();
+            return Ok(());
+        }
+        if params.width.abs() < 0.1 && params.height.abs() < 0.1 {
+            self.cancel_shape_preview();
+            return Ok(());
+        }
+        let active = self.doc.active;
+        let Some(layer) = self.doc.layers.get(&active) else {
+            self.cancel_shape_preview();
+            return Ok(());
+        };
+        if params.mode == ShapeMode::Pixels
+            && ((layer.info.kind != LayerKind::Paint && !self.doc.editing_mask())
+                || !self.doc.is_visible(active))
+        {
+            self.cancel_shape_preview();
+            return Ok(());
+        }
+        let alpha_lock = layer.info.alpha_lock;
+        let preview = ShapePreview::new(
+            params,
+            active,
+            self.doc.revision,
+            self.current_selection_id(),
+            self.doc.editing_mask(),
+            alpha_lock,
+            self.doc.bounds(),
+            self.mask.as_ref().map(|m| m.bounds),
+        );
+        self.shape_preview = Some(preview);
+        self.mark_canvas_dirty();
+        Ok(())
+    }
+
+    pub fn cancel_shape_preview(&mut self) {
+        self.shape_overlay_above = None;
+        if self.shape_preview.take().is_some() {
+            self.mark_canvas_dirty();
+        }
+    }
+
+    pub fn commit_shape(&mut self, params: ShapeParams) -> InkResult<bool> {
+        self.shape_overlay_above = None;
+        self.shape_preview = None;
+        if params.mode == ShapeMode::Selection {
+            return self.apply_shape_selection(params, MaskOp::Replace);
+        }
+        self.end_stroke()?;
+        if self.floating.is_some() {
+            self.apply_transform()?;
+        }
+        let active = self.doc.active;
+        let Some(layer) = self.doc.layers.get(&active) else {
+            return Ok(false);
+        };
+        if params.mode == ShapeMode::Pixels
+            && ((layer.info.kind != LayerKind::Paint && !self.doc.editing_mask())
+                || !self.doc.is_visible(active))
+        {
+            self.push_message("请选择可见的绘画图层，或切换为「形状」模式自动新建图层");
+            return Ok(false);
+        }
+        let alpha_lock = layer.info.alpha_lock;
+        let on_mask = params.mode == ShapeMode::Pixels && self.doc.editing_mask();
+        let mut preview = ShapePreview::new(
+            params,
+            active,
+            self.doc.revision,
+            self.current_selection_id(),
+            on_mask,
+            alpha_lock,
+            self.doc.bounds(),
+            self.mask.as_ref().map(|m| m.bounds),
+        );
+        let mut batch = self.gpu.begin_batch()?;
+        self.render_shape_preview_into(&mut preview, &mut batch, None)?;
+        self.gpu.submit_batch(batch)?;
+        if preview.tiles.is_empty() {
+            self.mark_canvas_dirty();
+            return Ok(false);
+        }
+
+        let before = self.snapshot();
+        let count = preview.tiles.len();
+        if params.mode == ShapeMode::ShapeLayer {
+            let prefix = params.kind.layer_prefix();
+            let existing = self
+                .doc
+                .layers
+                .values()
+                .filter(|l| l.info.name.starts_with(prefix))
+                .count();
+            let name = format!("{prefix} {}", existing + 1);
+            let mut new_layer = crate::document::Layer::new(LayerInfo::new(name, LayerKind::Paint));
+            let new_id = new_layer.info.id;
+            for (key, tile) in preview.tiles {
+                new_layer.tiles.insert(key, tile);
+                self.dirty.insert(key);
+            }
+            let parent = if self.doc.layers.get(&active).map(|l| l.info.kind) == Some(LayerKind::Group) {
+                Some(active)
+            } else {
+                self.doc.parent(active)
+            };
+            let mut children = self.doc.children(parent);
+            let where_to = children
+                .iter()
+                .position(|&x| x == active)
+                .map(|i| i + 1)
+                .unwrap_or(children.len());
+            children.insert(where_to, new_id);
+            self.doc.set_children(children, parent);
+            self.doc.layers.insert(new_id, new_layer);
+            self.doc.active = new_id;
+            self.doc.mask_target = None;
+        } else {
+            for (key, tile) in preview.tiles {
+                if let Some(target) = self.doc.layers.get_mut(&preview.target_layer) {
+                    target.set_plane_tile(preview.on_mask, key, Some(tile));
+                }
+                self.dirty.insert(key);
+            }
+            if let Some(target) = self.doc.layers.get_mut(&preview.target_layer) {
+                target.content_id = Uuid::new_v4();
+            }
+        }
+        self.record(before, "绘制形状", count * TILE_BYTES, true)?;
+        self.mark_canvas_dirty();
+        Ok(true)
+    }
+
+    pub fn apply_shape_selection(&mut self, params: ShapeParams, op: MaskOp) -> InkResult<bool> {
+        self.cancel_shape_preview();
+        let Some((bytes, region)) = rasterize_shape_selection(&params, self.doc.bounds()) else {
+            if op == MaskOp::Replace {
+                self.set_selection(None, op, None)?;
+            }
+            return Ok(false);
+        };
+        self.set_selection(Some(&bytes), op, Some(region))?;
+        Ok(true)
+    }
+
+    fn render_shape_preview_into(
+        &mut self,
+        preview: &mut ShapePreview<G::Texture>,
+        batch: &mut G::Batch,
+        viewport: Option<RectF>,
+    ) -> InkResult<()> {
+        let updating = preview.take_pending(viewport);
+        if updating.is_empty() {
+            return Ok(());
+        }
+        let is_layer_mode = preview.shape.params.mode == ShapeMode::ShapeLayer;
+        let needs_display = viewport.is_some() && !(preview.on_mask && self.solo_mask);
+        let roots = if needs_display {
+            self.doc.roots.clone()
+        } else {
+            Vec::new()
+        };
+        for key in updating {
+            let orig = if is_layer_mode {
+                None
+            } else {
+                self.doc
+                    .layers
+                    .get(&preview.target_layer)
+                    .and_then(|l| l.plane_tile(preview.on_mask, key))
+                    .cloned()
+            };
+            match preview.render_tile_status(
+                key,
+                orig.as_ref(),
+                self.mask.as_ref(),
+                self.gpu.as_ref(),
+                batch,
+            )? {
+                ShapeTileUpdate::Empty => {}
+                ShapeTileUpdate::Unchanged(result) | ShapeTileUpdate::Updated(result) => {
+                    if needs_display {
+                        let merged = match preview.display_tiles.get(&key) {
+                            Some(existing) => existing.clone(),
+                            None => self.gpu.alloc_tile()?,
+                        };
+                        self.gpu.fill_tex(batch, &merged, [0.0; 4]);
+                        self.scratch_index = 0;
+                        if is_layer_mode {
+                            self.shape_overlay_above = Some((preview.target_layer, result));
+                            let res = self.compose(&roots, key, batch, &merged, None);
+                            self.shape_overlay_above = None;
+                            res?;
+                        } else {
+                            self.compose(
+                                &roots,
+                                key,
+                                batch,
+                                &merged,
+                                Some((preview.target_layer, &result)),
+                            )?;
+                        }
+                        preview.display_tiles.insert(key, merged);
+                    }
+                }
+            }
+        }
+        Ok(())
+    }
+
+    // -------------------------------------------------------------------------
     // Compositing Tree, Opacity Backdrop, Viewport-Prioritized Tile Cache
     // -------------------------------------------------------------------------
 
@@ -1950,6 +2181,12 @@ impl<G: GpuBackend> Engine<G> {
                         self.gpu.copy_full_tile(batch, &src, &combined);
                         self.compose_clips(&ids[i + 1..end], key, batch, &combined, replacing)?;
                         self.composite_layer(dst, &combined, &base, batch, false);
+                    }
+                }
+                if let Some((after_id, overlay_tex)) = self.shape_overlay_above.clone() {
+                    if after_id == base_id {
+                        let info = LayerInfo::new("", LayerKind::Paint);
+                        self.composite_layer(dst, &overlay_tex, &info, batch, false);
                     }
                 }
             }
@@ -2280,6 +2517,20 @@ impl<G: GpuBackend> Engine<G> {
                 tiles = Some(preview);
             }
             self.willow = Some(willow);
+        }
+        if let Some(mut shape_prev) = self.shape_preview.take() {
+            if shape_prev.is_current(
+                self.doc.editing_mask(),
+                self.doc.active,
+                self.doc.revision,
+                self.current_selection_id(),
+            ) {
+                self.render_shape_preview_into(&mut shape_prev, batch, Some(doc_viewport))?;
+                let mut preview = self.cache.clone();
+                preview.extend(shape_prev.display_tiles.iter().map(|(k, t)| (*k, t.clone())));
+                tiles = Some(preview);
+            }
+            self.shape_preview = Some(shape_prev);
         }
         Ok((bg, tiles))
     }

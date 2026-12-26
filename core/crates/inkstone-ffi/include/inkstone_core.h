@@ -36,7 +36,7 @@ extern "C" {
   #define INKSTONE_API __attribute__((visibility("default")))
 #endif
 
-#define INKSTONE_ABI_VERSION 5u
+#define INKSTONE_ABI_VERSION 6u
 #define INKSTONE_TILE_SIDE 256u
 #define INKSTONE_MAX_CANVAS_SIDE 8192u
 
@@ -201,7 +201,8 @@ enum {
     INK_TOOL_TRANSFORM = 10,
     INK_TOOL_HAND      = 11,
     INK_TOOL_ZOOM      = 12,
-    INK_TOOL_LIQUIFY   = 13
+    INK_TOOL_LIQUIFY   = 13,
+    INK_TOOL_SHAPE     = 14
 };
 
 typedef int32_t InkBrushFamily;
@@ -727,6 +728,79 @@ INKSTONE_API InkStatus inkstone_willow_append(
 
 INKSTONE_API InkStatus inkstone_willow_finish(InkEngine* engine);
 INKSTONE_API InkStatus inkstone_willow_cancel(InkEngine* engine);
+
+/* ============================================================================
+ * 7b. Parametric Shape Tool (PS Live Shapes)
+ * ========================================================================== */
+
+typedef int32_t InkShapeKind;
+enum {
+    INK_SHAPE_RECTANGLE         = 0,
+    INK_SHAPE_ROUNDED_RECTANGLE = 1,
+    INK_SHAPE_ELLIPSE           = 2,
+    INK_SHAPE_TRIANGLE          = 3,
+    INK_SHAPE_POLYGON           = 4,
+    INK_SHAPE_LINE              = 5
+};
+
+typedef int32_t InkShapeMode;
+enum {
+    INK_SHAPE_MODE_LAYER     = 0,
+    INK_SHAPE_MODE_PIXELS    = 1,
+    INK_SHAPE_MODE_SELECTION = 2
+};
+
+typedef int32_t InkShapeStrokeAlign;
+enum {
+    INK_SHAPE_STROKE_INSIDE  = 0,
+    INK_SHAPE_STROKE_CENTER  = 1,
+    INK_SHAPE_STROKE_OUTSIDE = 2
+};
+
+typedef int32_t InkShapeDashStyle;
+enum {
+    INK_SHAPE_DASH_SOLID  = 0,
+    INK_SHAPE_DASH_DASHED = 1,
+    INK_SHAPE_DASH_DOTTED = 2
+};
+
+typedef int32_t InkShapeLineCap;
+enum {
+    INK_SHAPE_CAP_BUTT   = 0,
+    INK_SHAPE_CAP_ROUND  = 1,
+    INK_SHAPE_CAP_SQUARE = 2
+};
+
+typedef struct InkShapeParams {
+    InkShapeKind kind;
+    InkShapeMode mode;
+    float x;
+    float y;
+    float width;
+    float height;
+    float rotation;
+    float corner_radius;
+    int32_t polygon_sides;
+    float star_ratio;
+    InkColor fill_color;
+    InkColor stroke_color;
+    float stroke_width;
+    InkShapeStrokeAlign stroke_align;
+    InkShapeDashStyle stroke_dash;
+    InkShapeLineCap stroke_cap;
+    float opacity;
+    InkBool fill_enabled;
+    InkBool stroke_enabled;
+    InkBool pigment;
+    InkBool arrow_start;
+    InkBool arrow_end;
+    uint8_t _pad[3];
+} InkShapeParams;
+
+INKSTONE_API InkStatus inkstone_shape_preview(InkEngine* engine, const InkShapeParams* params);
+INKSTONE_API InkStatus inkstone_shape_commit(InkEngine* engine, const InkShapeParams* params, InkBool* out_applied_or_null);
+INKSTONE_API InkStatus inkstone_shape_cancel(InkEngine* engine);
+INKSTONE_API InkStatus inkstone_shape_selection(InkEngine* engine, const InkShapeParams* params, InkMaskOp op);
 
 /* ============================================================================
  * 8. Bucket Flood Fill & Gradient

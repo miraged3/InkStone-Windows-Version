@@ -11,7 +11,7 @@ public sealed unsafe class FfiContractTests
     public void NativeAbiVersion_MatchesRecoveryImportContract()
     {
         uint actual = InkStoneNative.inkstone_abi_version();
-        Assert.AreEqual(5u, actual);
+        Assert.AreEqual(6u, actual);
         Assert.AreEqual(InkStoneNative.ExpectedAbiVersion, actual);
     }
 
@@ -39,5 +39,6 @@ public sealed unsafe class FfiContractTests
         Assert.AreEqual(48, Marshal.SizeOf<InkViewport>());
         Assert.AreEqual(56, Marshal.SizeOf<InkDocumentInfo>());
         Assert.AreEqual(204, Marshal.SizeOf<InkLayerDesc>());
+        Assert.AreEqual(100, Marshal.SizeOf<InkShapeParams>());
     }
 }
