@@ -147,6 +147,7 @@ public enum InkExportFormat : int
     Tiff = 3,
     Bmp = 4,
     WebP = 5,
+    Psd = 6,
 }
 
 public enum InkLibrarySort : int

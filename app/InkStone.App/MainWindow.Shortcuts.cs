@@ -355,7 +355,7 @@ public sealed partial class MainWindow : IShortcutActionTarget
         // CommandBar & TitleBar tooltips (zero hardcoded shortcut literals).
         ToolTipService.SetToolTip(GalleryToggleButton, store.FormatTooltipWithParens("作品库", ShortcutAction.FileReturnGallery));
         ToolTipService.SetToolTip(SaveButton, store.FormatTooltipWithParens("保存画稿", ShortcutAction.FileSave));
-        ToolTipService.SetToolTip(ExportButton, store.FormatTooltipWithParens("导出 PNG / JPEG / 画稿", ShortcutAction.FileExport));
+        ToolTipService.SetToolTip(ExportButton, store.FormatTooltipWithParens("导出 PSD / 图片 / 画稿", ShortcutAction.FileExport));
         ToolTipService.SetToolTip(InspectorToggleButton, store.FormatTooltipWithParens("显示或隐藏检查器", ShortcutAction.PanelToggleInspector));
         ToolTipService.SetToolTip(UndoButton, ViewModel.UndoTooltip);
         ToolTipService.SetToolTip(RedoButton, ViewModel.RedoTooltip);

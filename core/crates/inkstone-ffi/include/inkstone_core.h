@@ -266,7 +266,8 @@ enum {
     INK_EXPORT_INKSTONE = 2,
     INK_EXPORT_TIFF     = 3,
     INK_EXPORT_BMP      = 4,
-    INK_EXPORT_WEBP     = 5
+    INK_EXPORT_WEBP     = 5,
+    INK_EXPORT_PSD      = 6
 };
 
 typedef int32_t InkLibrarySort;

@@ -1757,3 +1757,30 @@ fn d3d12_willow_large_canvas_stylus_perf_and_parity() {
         "[4K 6000-pt 6-layer Willow D3D12] early_avg={early_avg:.2}ms late_avg={late_avg:.2}ms max={max_frame:.2}ms finish={finish_ms:.2}ms"
     );
 }
+
+#[test]
+fn export_psd_from_engine_roundtrips_layers_and_composite() {
+    let gpu = SoftwareGpu::new();
+    let mut eng = Engine::new_with_spec(gpu, 128, 128, 300, CanvasColorSpace::SRgb, true).unwrap();
+    let layer_id = eng.add_layer(LayerKind::Paint).unwrap();
+    eng.rename_layer(layer_id, "线稿层").unwrap();
+    eng.bucket_fill(
+        64.0,
+        64.0,
+        InkColor::new(0.2, 0.4, 0.9),
+        WandOptions::default(),
+    )
+    .unwrap();
+
+    let psd_path = std::env::temp_dir().join(format!("inkstone-psd-rt-{}.psd", uuid::Uuid::new_v4()));
+    eng.export_file(&psd_path, ExportImageFormat::Psd, 0.92).unwrap();
+
+    let imported = inkstone_io::import_psd_with_report(&psd_path).unwrap();
+    let _ = std::fs::remove_file(&psd_path);
+    assert!(imported.report.warnings.is_empty(), "warnings: {:?}", imported.report.warnings);
+    assert_eq!(imported.document.width, 128);
+    assert_eq!(imported.document.height, 128);
+    assert_eq!(imported.document.dpi, 300);
+    assert_eq!(imported.document.layers.len(), eng.doc.layers.len());
+    assert!(imported.document.layers.values().any(|l| l.info.name == "线稿层"));
+}
